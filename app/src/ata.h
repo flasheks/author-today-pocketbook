@@ -1,0 +1,53 @@
+// author.today protocol: login, "my library" listing, book download.
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "config.h"
+#include "http.h"
+
+struct Work {
+    std::string id;
+    std::string title;
+    std::string author;
+    std::string localPath;   // non-empty when the book is already on the device
+    bool downloaded() const { return !localPath.empty(); }
+};
+
+class AuthorToday {
+public:
+    static const char *baseUrl();
+
+    void setup(const Config &cfg);
+    bool hasCookies() const;
+
+    // Returns true when the session is active afterwards.
+    bool login(const std::string &user, const std::string &password, const std::string &code,
+               std::string &err);
+    bool checkSession(std::string &userName);
+    void logout();
+
+    // Parses /home/library. Falls back to the cached list when the network fails.
+    bool fetchLibrary(std::vector<Work> &works, std::string &err, bool network);
+    void loadCachedLibrary(std::vector<Work> &works) const;
+    void saveLibrary(const std::vector<Work> &works) const;
+
+    // Downloads one work, returns final path on the device.
+    bool download(const Work &work, const std::string &format, std::string &savedPath,
+                  std::string &err, const ProgressFn &progress);
+
+    // For the "add by id" flow: fetches the work page and fills title/author.
+    bool resolveWorkId(const std::string &id, Work &out, std::string &err);
+
+    const std::string &lastError() const { return lastError_; }
+
+private:
+    Config cfg_;
+    Http http_;
+    std::string lastError_;
+
+    std::string absolute(const std::string &path) const;
+    void log(const std::string &line) const;
+    void rememberDownload(const std::string &id, const std::string &path) const;
+};
