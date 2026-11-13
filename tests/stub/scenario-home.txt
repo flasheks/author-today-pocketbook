@@ -1,0 +1,36 @@
+# Screen flow without an account, 1264x1680 layout from main.cpp.
+# 1) library without cookies must land on the login screen
+# 2) "Войти" with an empty login must stay on the screen and warn
+# 3) settings: format toggle row and the TLS switch
+# 4) diagnostics
+
+shot 01-home
+
+touch 600 400
+shot 02-login
+
+# "Войти" with no login typed: expect a warning message, no network
+touch 400 1600
+shot 03-login-warning
+
+# back to home
+touch 1100 1600
+shot 04-home
+
+# settings
+touch 600 870
+shot 05-settings
+
+# toggle "непроверенный сертификат"
+touch 600 500
+shot 06-settings-tls
+
+touch 1100 1600
+shot 07-home-again
+
+# diagnostics
+touch 600 1030
+shot 08-diagnostics
+
+touch 1100 1600
+shot 09-home-final

@@ -436,25 +436,27 @@ bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool 
         return false;
     }
 
-    // Restore download marks.
-    std::string marks;
-    if (util::readFile(cfg_.downloadedPath(), marks)) {
-        std::vector<std::string> lines = util::splitLines(marks);
-        for (size_t i = 0; i < lines.size(); i++) {
-            size_t tab = lines[i].find('\t');
-            if (tab == std::string::npos) continue;
-            std::string id = lines[i].substr(0, tab);
-            std::string path = lines[i].substr(tab + 1);
-            for (size_t k = 0; k < parsed.size(); k++) {
-                if (parsed[k].id == id && util::fileExists(path)) parsed[k].localPath = path;
-            }
-        }
-    }
+    applyDownloadMarks(parsed);
 
     works = parsed;
     saveLibrary(works);
     cfg_.lastSync = "обновлено только что";
     return true;
+}
+
+void AuthorToday::applyDownloadMarks(std::vector<Work> &works) const {
+    std::string marks;
+    if (!util::readFile(cfg_.downloadedPath(), marks)) return;
+    std::vector<std::string> lines = util::splitLines(marks);
+    for (size_t i = 0; i < lines.size(); i++) {
+        size_t tab = lines[i].find('\t');
+        if (tab == std::string::npos) continue;
+        std::string id = lines[i].substr(0, tab);
+        std::string path = lines[i].substr(tab + 1);
+        for (size_t k = 0; k < works.size(); k++) {
+            if (works[k].id == id && util::fileExists(path)) works[k].localPath = path;
+        }
+    }
 }
 
 void AuthorToday::saveLibrary(const std::vector<Work> &works) const {

@@ -37,7 +37,6 @@ private:
     void *curl_ = nullptr;   // CURL*, hidden to keep curl.h out of this header
     std::string cookiePath_;
     std::string userAgent_;
-    std::string caBundle_;
     bool insecure_ = false;
     bool initialized_ = false;
 

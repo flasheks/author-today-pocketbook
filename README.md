@@ -69,11 +69,46 @@ wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/build.sh
 | Скрипт | Что делает |
 | --- | --- |
 | `scripts/build.sh` | кросс-сборка приложения |
-| `scripts/test_host.sh` | **прогон реального протокола на ПК**: логин, парсинг живой страницы, отказ при отсутствии доступа |
+| `scripts/verify_abi.sh` | проверка, что `.app` загрузится: все NEEDED-библиотеки и импортируемые символы есть в прошивке |
+| `scripts/run_stub.sh` | **прогон настоящего `.app` под qemu-arm** с заглушкой InkView и PNG-скриншотами |
+| `scripts/smoke_ui.sh` | UI-смоук по трём сценариям (экраны, пагинация, открытие книги, реальный HTTPS) |
+| `scripts/test_host.sh` | прогон реального протокола на ПК: логин, парсинг живой страницы, отказ при отсутствии доступа |
 | `scripts/test_util.sh` | юнит-тесты чистых функций (на хосте, без SDK) |
 | `scripts/test_offline.sh` | без сети: имена файлов, приёмка FB2/EPUB, отказ HTML/пустышки, обе вёрстки библиотеки, пагинация |
+| `scripts/net_probe.sh` | отдельная ARM-программа на libcurl: показывает реальные коды ошибок TLS/DNS |
 | `scripts/smoke_toolchain.sh` | проверка, что тулчейн SDK жив |
 | `scripts/install.ps1` | копирование `.app` на подключённый ридер |
+
+## Симулятор без устройства
+
+В SDK 6.x симулятора нет, поэтому он собран отдельно: настоящий ARM-бинарник запускается
+под `qemu-arm` со заглушкой `libinkview.so`, которая рисует в серый фреймбуфер и сохраняет
+PNG. Заглушка реализует ровно те 22 функции InkView, которые использует приложение
+(`OpenScreen`, `DrawTextRect`, `OpenKeyboard`, `OpenBook`, `BookReady` и т.д.).
+
+```bash
+# один раз: qemu без root
+mkdir -p ~/qemu && cd ~/qemu && apt-get download qemu-user-static
+dpkg-deb -x qemu-user-static_*.deb root
+
+wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/run_stub.sh          # экраны
+AT_SEED=1 wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/run_stub.sh tests/stub/scenario-library.txt
+wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/smoke_ui.sh          # проверки по логу
+```
+
+Скриншоты складываются в `~/at-shots`, состояние приложения — в `~/at-stub/home`
+(там же `debug.log`). Сценарии — обычный текст: `touch X Y`, `key N`, `shot NAME`, `quit`.
+
+Симулятор уже окупился: нашёл, что в кэше библиотеки не восстанавливались отметки
+«скачано» (книга качалась повторно вместо открытия), и что на главном экране статусная
+строка заезжала под первую кнопку. Оба бага исправлены.
+
+| Главный экран | Библиотека | Вход | Диагностика |
+| --- | --- | --- | --- |
+| ![](docs/shots/home.jpg) | ![](docs/shots/library.jpg) | ![](docs/shots/login.jpg) | ![](docs/shots/diagnostics.jpg) |
+
+Текст на скриншотах транслитерирован — это особенность шрифта заглушки, на ридере
+рисуется штатными шрифтами PocketBook.
 
 ## Проверка без ридера
 
@@ -183,6 +218,10 @@ python3 tools/atalab.py --login you@example.com --download 675805:fb2
 - Приложение не подписано; после крупного обновления прошивки может потребоваться
   переустановка.
 - Платный доступ не обходится: качается только то, что открыто вашему аккаунту.
+- Свой CA-файл приложение не подставляет: прошивочный libcurl сам знает свой store,
+  а попытка задать `CURLOPT_CAINFO` ломала TLS (curl 77, «problem with the SSL CA cert»),
+  хотя со встроенным по умолчанию всё работает. Если на конкретной прошивке TLS всё же
+  упирается — есть переключатель «Непроверенный сертификат».
 
 ## План развития
 

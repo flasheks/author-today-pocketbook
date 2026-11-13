@@ -143,6 +143,21 @@ int main() {
     check(!stored, "empty answer rejected");
     check(err.find("пустой") != std::string::npos, "empty answer message", err);
 
+    // ---- download marks survive a restart (cached list, no network) ----------
+    util::writeFile(cfg.libraryCachePath(), "555\tКнига первая\tАвтор\n556\tКнига вторая\tАвтор\n");
+    util::writeFile(cfg.books + "/at-b555.fb2", "<FictionBook/>");
+    util::writeFile(cfg.downloadedPath(),
+                    "555\t" + cfg.books + "/at-b555.fb2\n" +
+                        "556\t" + cfg.books + "/at-b556-missing.fb2\n");
+
+    std::vector<Work> cached;
+    ata.loadCachedLibrary(cached);
+    check(cached.size() == 2, "cached library loaded", std::to_string(cached.size()));
+    ata.applyDownloadMarks(cached);
+    check(!cached.empty() && cached[0].downloaded(), "cached work marked as downloaded");
+    check(cached.size() == 2 && !cached[1].downloaded(),
+          "mark ignored when the file is gone", cached.size() == 2 ? cached[1].localPath : "");
+
     printf("\n%s (%d failure(s))\n", failures == 0 ? "ALL OFFLINE TESTS PASSED" : "OFFLINE TESTS FAILED",
            failures);
     return failures == 0 ? 0 : 1;

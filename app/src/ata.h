@@ -33,6 +33,9 @@ public:
     void loadCachedLibrary(std::vector<Work> &works) const;
     void saveLibrary(const std::vector<Work> &works) const;
 
+    // Marks works that already have a file on the device (downloaded.tsv).
+    void applyDownloadMarks(std::vector<Work> &works) const;
+
     // Pure helpers, exposed so they can be tested on a normal PC.
     static void parseLibraryHtml(const std::string &html, std::vector<Work> &works);
     static std::string downloadUrl(const std::string &id, const std::string &format,

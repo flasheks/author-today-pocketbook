@@ -324,9 +324,9 @@ void drawHome() {
     text(MARGIN, y, g.width - 2 * MARGIN, 60, g.status, g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
 
-    y = 280;
-    int bh = 110;
-    int gap = 18;
+    y = 340;
+    int bh = 130;
+    int gap = 26;
     int bw = g.width - 2 * MARGIN;
     button(MARGIN, y, bw, bh, "Моя библиотека", A_TO_LIBRARY, true);
     y += bh + gap;
@@ -515,7 +515,9 @@ void refresh() {
 // ---------------------------------------------------------------- events
 
 void goLibrary() {
-    if (!g.ata.hasCookies() && g.loginField.empty()) {
+    // A cached list is still browsable without a session; the login prompt only makes
+    // sense when there is nothing to show yet.
+    if (g.works.empty() && !g.ata.hasCookies() && g.loginField.empty()) {
         g.status = "Сначала войдите в аккаунт";
         g.screen = SC_LOGIN;
         refresh();
@@ -641,6 +643,7 @@ int handler(int type, int par1, int par2) {
             appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +
                    g.cfg.home + " books=" + g.cfg.books);
             g.ata.loadCachedLibrary(g.works);
+            g.ata.applyDownloadMarks(g.works);
             if (!g.works.empty()) {
                 g.status = "Список из кэша: " + std::to_string((int)g.works.size()) + " книг";
             } else {

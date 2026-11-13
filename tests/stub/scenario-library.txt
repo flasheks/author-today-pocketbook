@@ -1,0 +1,24 @@
+# With a seeded library cache: list, "скачано" badge, paging, opening a book.
+# Run: AT_SEED=1 bash scripts/run_stub.sh tests/stub/scenario-library.txt
+
+shot 01-home
+
+# "Моя библиотека" -> cached list, no network needed
+touch 600 400
+shot 02-library-page1
+
+# next page
+touch 900 1460
+shot 03-library-page2
+
+# back to page 1
+touch 300 1460
+shot 04-library-page1-again
+
+# tap the first row: it is marked downloaded, so the app must call OpenBook, not the network
+touch 600 200
+shot 05-after-open
+
+# back to home
+touch 1000 1600
+shot 06-home

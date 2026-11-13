@@ -14,13 +14,9 @@ const char *kUserAgentDefault =
     "Mozilla/5.0 (Linux; U; PocketBook Era) AppleWebKit/537.36 (KHTML, like Gecko) "
     "AuthorTodayPB/1.0";
 
-const char *kCaCandidates[] = {
-    "/etc/ssl/certs/ca-certificates.crt",
-    "/mnt/secure/ssl/certs/ca-certificates.crt",
-    "/etc/ssl/cert.pem",
-    "/usr/share/ca-certificates/ca-certificates.crt",
-    "/mnt/ext1/system/ssl/ca-certificates.crt",
-};
+// Deliberately no CURLOPT_CAINFO: the firmware's libcurl is built against the
+// certificate store PocketBook ships, and overriding it broke TLS in testing
+// (curl error 77 "problem with the SSL CA cert") while the built-in default worked.
 
 size_t writeToString(char *ptr, size_t size, size_t nmemb, void *userdata) {
     std::string *out = static_cast<std::string *>(userdata);
@@ -94,7 +90,7 @@ std::string friendlyCurlError(CURLcode rc) {
     if (rc == CURLE_SSL_CONNECT_ERROR) return "TLS: ошибка соединения";
     if (rc == CURLE_PEER_FAILED_VERIFICATION) return "TLS: сертификат не проверен (нет CA)";
     if (rc == CURLE_SEND_ERROR || rc == CURLE_RECV_ERROR) return "соединение оборвалось";
-    return curl_easy_strerror(rc);
+    return std::string(curl_easy_strerror(rc)) + " (код " + std::to_string((int)rc) + ")";
 }
 
 } // namespace
@@ -103,12 +99,6 @@ Http::Http() {
     initCurlOnce();
     curl_ = curl_easy_init();
     userAgent_ = kUserAgentDefault;
-    for (size_t i = 0; i < sizeof(kCaCandidates) / sizeof(kCaCandidates[0]); i++) {
-        if (util::fileExists(kCaCandidates[i])) {
-            caBundle_ = kCaCandidates[i];
-            break;
-        }
-    }
 }
 
 Http::~Http() {
@@ -146,8 +136,6 @@ void Http::applyCommon(const std::string &url) {
     if (insecure_) {
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
-    } else if (!caBundle_.empty()) {
-        curl_easy_setopt(c, CURLOPT_CAINFO, caBundle_.c_str());
     }
 }
 
