@@ -41,6 +41,43 @@ std::string anchorText(const std::string &html, size_t pos, size_t limit = 400) 
     return util::collapseSpaces(util::stripTags(html.substr(open + 1, len)));
 }
 
+// Finds `class="name"` or `class="name ..."` inside [from, to).
+size_t findClass(const std::string &html, size_t from, size_t to, const std::string &name) {
+    std::string needle = "class=\"" + name;
+    size_t pos = from;
+    while (pos < to) {
+        pos = html.find(needle, pos);
+        if (pos == std::string::npos || pos >= to) return std::string::npos;
+        size_t after = pos + needle.size();
+        if (after < html.size() && (html[after] == '"' || html[after] == ' ')) return pos;
+        pos = after;
+    }
+    return std::string::npos;
+}
+
+// Text of <div class="name">...</div> inside [from, to) - the mobile layout puts the
+// title and authors into such divs instead of links.
+std::string divTextByClass(const std::string &html, size_t from, size_t to, const std::string &name) {
+    size_t cls = findClass(html, from, to, name);
+    if (cls == std::string::npos) return "";
+    size_t gt = html.find('>', cls);
+    if (gt == std::string::npos || gt >= to) return "";
+    size_t close = html.find("</div>", gt);
+    if (close == std::string::npos) return "";
+    return util::collapseSpaces(util::stripTags(html.substr(gt + 1, close - gt - 1)));
+}
+
+// <img alt="Обложка <title>"> - last-resort title source.
+std::string altTitle(const std::string &html, size_t from, size_t to) {
+    static const std::string prefix = "alt=\"Обложка ";
+    size_t pos = html.find(prefix, from);
+    if (pos == std::string::npos || pos >= to) return "";
+    size_t start = pos + prefix.size();
+    size_t end = html.find('"', start);
+    if (end == std::string::npos || end > to) return "";
+    return util::collapseSpaces(util::htmlUnescape(html.substr(start, end - start)));
+}
+
 std::string firstVisibleError(const std::string &html) {
     size_t start = 0;
     while ((start = util::findCI(html, "error-messages", start)) != std::string::npos) {
@@ -274,13 +311,16 @@ void AuthorToday::logout() {
 void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &works) {
     works.clear();
 
-    // A work is linked several times on a page (cover, title, "read" button).
-    // The cover link carries only a badge ("Эксклюзив"), the title link carries the
-    // real name, so we keep the longest anchor text for every work id.
+    // author.today serves two layouts for the same content:
+    //   desktop: <a href="/work/123">Название</a> inside .bookcard-title  (+ .bookcard-authors links)
+    //   mobile:  <a href="/work/123"><img alt="Обложка Название"></a> and plain
+    //            <div class="workcard-title">Название</div> / .workcard-authors next to it
+    // The cover anchor of a desktop card carries only the badge ("Эксклюзив"), so the
+    // title is taken from markup first and from the longest anchor text second.
     struct Found {
         std::string id;
-        std::string title;
-        size_t titleEnd;
+        size_t firstPos;
+        std::string anchorTitle;
     };
     std::vector<Found> found;
 
@@ -297,8 +337,6 @@ void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &w
         size_t anchorStart = html.rfind('<', pos);
         std::string text =
             anchorStart == std::string::npos ? std::string() : anchorText(html, anchorStart, 300);
-        size_t anchorEnd = html.find("</a>", idEnd);
-        if (anchorEnd == std::string::npos) anchorEnd = idEnd;
 
         size_t existing = found.size();
         for (size_t i = 0; i < found.size(); i++) {
@@ -310,47 +348,54 @@ void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &w
         if (existing == found.size()) {
             Found f;
             f.id = id;
-            f.title = text;
-            f.titleEnd = anchorEnd;
+            f.firstPos = pos;
+            f.anchorTitle = text;
             found.push_back(f);
-        } else if (text.size() > found[existing].title.size()) {
-            found[existing].title = text;
-            found[existing].titleEnd = anchorEnd;
+        } else if (text.size() > found[existing].anchorTitle.size()) {
+            found[existing].anchorTitle = text;
         }
         pos = idEnd;
     }
 
     works.reserve(found.size());
     for (size_t i = 0; i < found.size(); i++) {
+        // Cards are in document order, so the next work's first link bounds this card.
+        size_t windowStart = found[i].firstPos;
+        size_t windowEnd = windowStart + 2000;
+        if (i + 1 < found.size()) windowEnd = found[i + 1].firstPos;
+
         Work w;
         w.id = found[i].id;
-        w.title = found[i].title.empty() ? ("Работа " + found[i].id) : found[i].title;
 
-        // Authors follow the title inside the same card: <div class="bookcard-authors">
-        // with one or more /u/<login>/works links. The window must not leak into the
-        // next book card.
-        size_t windowEnd = found[i].titleEnd + 900;
-        size_t nextWork = html.find("href=\"/work/", found[i].titleEnd);
-        if (nextWork != std::string::npos && nextWork < windowEnd) windowEnd = nextWork;
-        size_t cardEnd = html.find("<div class=\"bookcard\"", found[i].titleEnd);
-        if (cardEnd != std::string::npos && cardEnd < windowEnd) windowEnd = cardEnd;
-        size_t p = found[i].titleEnd;
-        int authors = 0;
-        while (p < windowEnd && authors < 3) {
-            size_t u = html.find("href=\"/u/", p);
-            if (u == std::string::npos || u > windowEnd) break;
-            size_t anchor = html.rfind('<', u);
-            if (anchor != std::string::npos) {
-                std::string name = anchorText(html, anchor, 120);
-                if (!name.empty()) {
-                    if (!w.author.empty()) w.author += ", ";
-                    w.author += name;
-                    authors++;
+        std::string title = divTextByClass(html, windowStart, windowEnd, "workcard-title");
+        if (title.empty()) title = divTextByClass(html, windowStart, windowEnd, "bookcard-title");
+        if (title.empty()) title = found[i].anchorTitle;
+        if (title.empty()) title = altTitle(html, windowStart, windowEnd);
+        w.title = title.empty() ? ("Работа " + w.id) : title;
+
+        std::string authors = divTextByClass(html, windowStart, windowEnd, "workcard-authors");
+        if (authors.empty()) authors = divTextByClass(html, windowStart, windowEnd, "bookcard-authors");
+        if (authors.empty()) {
+            // Desktop: one or more /u/<login>/works links after the cover/title anchor.
+            size_t p = windowStart;
+            int count = 0;
+            while (p < windowEnd && count < 3) {
+                size_t u = html.find("href=\"/u/", p);
+                if (u == std::string::npos || u > windowEnd) break;
+                size_t anchor = html.rfind('<', u);
+                if (anchor != std::string::npos) {
+                    std::string name = anchorText(html, anchor, 120);
+                    if (!name.empty()) {
+                        if (!authors.empty()) authors += ", ";
+                        authors += name;
+                        count++;
+                    }
                 }
+                size_t close = html.find("</a>", u);
+                p = close == std::string::npos ? u + 4 : close + 4;
             }
-            size_t close = html.find("</a>", u);
-            p = close == std::string::npos ? u + 4 : close + 4;
         }
+        w.author = authors;
         works.push_back(w);
     }
 }
@@ -449,11 +494,65 @@ void AuthorToday::rememberDownload(const std::string &id, const std::string &pat
     fclose(f);
 }
 
+std::string AuthorToday::booksFileName(const std::string &id, const std::string &title,
+                                       const std::string &format, const std::string &serverFileName) {
+    std::string slug = "at-b" + id;
+    if (!title.empty()) slug += "-" + util::slugify(title, 50);
+
+    std::string ext = format;
+    std::string lowerName = util::toLowerAscii(serverFileName);
+    if (util::endsWith(lowerName, ".fb2.zip")) ext = "fb2.zip";
+    else if (util::endsWith(lowerName, ".fb2")) ext = "fb2";
+    else if (util::endsWith(lowerName, ".epub")) ext = "epub";
+    return slug + "." + ext;
+}
+
+bool AuthorToday::storeDownload(const std::string &tempPath, const std::string &id,
+                                const std::string &title, const std::string &format,
+                                const std::string &serverFileName, std::string &savedPath,
+                                std::string &err) {
+    FILE *probe = fopen(tempPath.c_str(), "rb");
+    long size = 0;
+    if (probe) {
+        fseek(probe, 0, SEEK_END);
+        size = ftell(probe);
+        fclose(probe);
+    }
+    if (size <= 0) {
+        remove(tempPath.c_str());
+        err = "Сайт вернул пустой файл — попробуйте ещё раз";
+        log("download gave an empty file");
+        return false;
+    }
+    if (looksLikeHtml(tempPath)) {
+        std::string head;
+        util::readFile(tempPath, head);
+        remove(tempPath.c_str());
+        if (util::contains(head, "showLoginModal") || util::contains(head, "/account/login")) {
+            err = "Сайт требует повторный вход — откройте «Вход» и авторизуйтесь";
+        } else {
+            err = "Сайт вернул страницу вместо файла (нет доступа к книге или нужна покупка)";
+        }
+        log("download returned html");
+        return false;
+    }
+
+    std::string finalPath = cfg_.books + "/" + booksFileName(id, title, format, serverFileName);
+    remove(finalPath.c_str());
+    if (rename(tempPath.c_str(), finalPath.c_str()) != 0) {
+        err = "Не удалось сохранить файл в " + cfg_.books;
+        remove(tempPath.c_str());
+        log(err);
+        return false;
+    }
+    rememberDownload(id, finalPath);
+    savedPath = finalPath;
+    log("saved " + finalPath);
+    return true;
+}
+
 bool AuthorToday::download(const Work &work, const std::string &format, std::string &savedPath,
                            std::string &err, const ProgressFn &progress) {
-    std::string slug = "at-b" + work.id;
-    if (!work.title.empty()) slug += "-" + util::slugify(work.title, 50);
-
     std::string url = downloadUrl(work.id, format, work.title);
     std::string temp = cfg_.home + "/download.tmp";
     remove(temp.c_str());
@@ -466,35 +565,8 @@ bool AuthorToday::download(const Work &work, const std::string &format, std::str
         log("download failed: " + err);
         return false;
     }
-    if (looksLikeHtml(temp)) {
-        std::string head;
-        util::readFile(temp, head);
-        remove(temp.c_str());
-        if (util::contains(head, "showLoginModal") || util::contains(head, "/account/login")) {
-            err = "Сайт требует повторный вход — откройте «Вход» и авторизуйтесь";
-        } else {
-            err = "Сайт вернул страницу вместо файла (нет доступа к книге или нужна покупка)";
-        }
-        log("download returned html");
-        return false;
-    }
-
-    std::string ext = format;
-    std::string lowerName = util::toLowerAscii(result.fileName);
-    if (util::endsWith(lowerName, ".fb2") || util::endsWith(lowerName, ".fb2.zip")) ext = "fb2";
-    else if (util::endsWith(lowerName, ".epub")) ext = "epub";
-
-    std::string finalPath = cfg_.books + "/" + slug + "." + ext;
-    remove(finalPath.c_str());
-    if (rename(temp.c_str(), finalPath.c_str()) != 0) {
-        err = "Не удалось сохранить файл в " + cfg_.books;
-        remove(temp.c_str());
-        log(err);
-        return false;
-    }
-    rememberDownload(work.id, finalPath);
-    savedPath = finalPath;
-    log("saved " + finalPath + " (" + util::formatBytes(result.downloaded) + ")");
+    if (!storeDownload(temp, work.id, work.title, format, result.fileName, savedPath, err)) return false;
+    log("downloaded " + util::formatBytes(result.downloaded));
     return true;
 }
 

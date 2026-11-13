@@ -37,6 +37,15 @@ public:
     static void parseLibraryHtml(const std::string &html, std::vector<Work> &works);
     static std::string downloadUrl(const std::string &id, const std::string &format,
                                    const std::string &title);
+    static std::string booksFileName(const std::string &id, const std::string &title,
+                                     const std::string &format,
+                                     const std::string &serverFileName);
+
+    // Moves an already fetched file into the books dir (HTML error pages are rejected).
+    bool storeDownload(const std::string &tempPath, const std::string &id,
+                       const std::string &title, const std::string &format,
+                       const std::string &serverFileName, std::string &savedPath,
+                       std::string &err);
 
     // Downloads one work, returns final path on the device.
     bool download(const Work &work, const std::string &format, std::string &savedPath,

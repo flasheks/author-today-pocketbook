@@ -15,6 +15,7 @@
 
 #include "ata.h"
 #include "config.h"
+#include "paging.h"
 #include "util.h"
 
 namespace {
@@ -119,6 +120,7 @@ int hitTest(int x, int y) {
 }
 
 void text(int x, int y, int w, int h, const std::string &s, ifont *font, int color, int flags) {
+    if (!font || s.empty()) return;
     SetFont(font, color);
     DrawTextRect(x, y, w, h, const_cast<char *>(s.c_str()), flags);
 }
@@ -204,7 +206,7 @@ void downloadWork(size_t index) {
     refresh();
     int choice = DialogSynchro(ICON_QUESTION, "Готово", "Книга сохранена. Открыть сейчас?", "Открыть",
                                "Позже", nullptr);
-    if (choice == 1) OpenBook(path.c_str(), nullptr, 0);
+    if (choice == 1) OpenBook(path.c_str(), "", 0);
 }
 
 void syncLibrary() {
@@ -372,12 +374,11 @@ void drawLogin() {
 }
 
 void drawLibrary() {
-    int perPage = (footerTop() - 300) / 150;
-    if (perPage < 1) perPage = 1;
-    int pages = (int)((g.works.size() + perPage - 1) / perPage);
-    if (pages < 1) pages = 1;
-    if (g.page >= pages) g.page = pages - 1;
-    if (g.page < 0) g.page = 0;
+    int listTop = 140;
+    int navHeight = 130;
+    int perPage = ui::rowsPerPage(footerTop() - navHeight - listTop, 150);
+    int pages = ui::pageCount((int)g.works.size(), perPage);
+    g.page = ui::clampPage(g.page, pages);
 
     std::string counter = std::to_string(g.page + 1) + "/" + std::to_string(pages);
     header("Моя библиотека", counter);
@@ -390,7 +391,7 @@ void drawLibrary() {
 
     int y = 140;
     int rowH = 150;
-    int first = g.page * perPage;
+    int first = ui::firstIndex(g.page, perPage);
     for (int i = 0; i < perPage; i++) {
         int index = first + i;
         if (index >= (int)g.works.size()) break;
@@ -473,6 +474,12 @@ void refresh() {
 // ---------------------------------------------------------------- events
 
 void goLibrary() {
+    if (!g.ata.hasCookies() && g.loginField.empty()) {
+        g.status = "Сначала войдите в аккаунт";
+        g.screen = SC_LOGIN;
+        refresh();
+        return;
+    }
     if (g.works.empty()) {
         syncLibrary();
         return;
@@ -492,7 +499,7 @@ void onTouch(int x, int y) {
         if (index >= g.works.size()) return;
         if (g.works[index].downloaded()) {
             AddLastOpen(g.works[index].localPath.c_str());
-            OpenBook(g.works[index].localPath.c_str(), nullptr, 0);
+            OpenBook(g.works[index].localPath.c_str(), "", 0);
         } else {
             downloadWork(index);
         }
@@ -565,6 +572,12 @@ int handler(int type, int par1, int par2) {
             OpenScreen();
             g.width = ScreenWidth();
             g.height = ScreenHeight();
+            // Era is 1264x1680: a sane fallback keeps the layout usable even if the
+            // framework reports zeroes before the first paint.
+            if (g.width <= 0 || g.height <= 0) {
+                g.width = 1264;
+                g.height = 1680;
+            }
             g.cfg.init(FLASHDIR);
             g.cfg.load();
             g.ata.setup(g.cfg);

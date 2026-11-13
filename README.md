@@ -26,10 +26,14 @@
 - Вход: `GET /account/login` → antiforgery-токен → `POST` логин/пароль/`RememberMe`.
   Endpoint отвечает JSON `{"isSuccessful":…,"messages":[…]}` — см. `docs/author-today-api.md`.
   Пароль не сохраняется, остаются только cookies сессии.
-- Список: `GET /home/library`, разбор карточек `.bookcard`: у одной книги несколько ссылок
-  `/work/<id>` (обложка несёт бейдж «Эксклюзив», заголовок — отдельный якорь), поэтому
-  берётся самый длинный текст; авторы — ссылки `/u/<login>/works`. HTML кэшируется
-  в `library.html` для отладки.
+- Список: `GET /home/library`. Сайт отдаёт **две вёрстки** одного и того же:
+  - десктоп — `.bookcard`, заголовок в ссылке, авторы ссылками `/u/<login>/works`;
+  - мобильная — `.workcard`, заголовок и авторы в отдельных `div` (текстом), плюс
+    `alt="Обложка <название>"` у картинки.
+
+  Парсер понимает обе: заголовок берётся из `workcard-title`/`bookcard-title`, иначе из
+  самого длинного якоря (обложка несёт только бейдж «Эксклюзив»), иначе из `alt`.
+  HTML кэшируется в `library.html` для отладки.
 - Скачивание: та же ссылка, что у кнопки «Скачать» на сайте —
   `/work/download?id=…&type=fb2|epub&withoutImages=True`.
 - Открытие: `BookPreparing` + `BookReady` + `AddLastOpen` + `OpenBook`.
@@ -67,6 +71,7 @@ wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/build.sh
 | `scripts/build.sh` | кросс-сборка приложения |
 | `scripts/test_host.sh` | **прогон реального протокола на ПК**: логин, парсинг живой страницы, отказ при отсутствии доступа |
 | `scripts/test_util.sh` | юнит-тесты чистых функций (на хосте, без SDK) |
+| `scripts/test_offline.sh` | без сети: имена файлов, приёмка FB2/EPUB, отказ HTML/пустышки, обе вёрстки библиотеки, пагинация |
 | `scripts/smoke_toolchain.sh` | проверка, что тулчейн SDK жив |
 | `scripts/install.ps1` | копирование `.app` на подключённый ридер |
 
@@ -77,18 +82,33 @@ wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/build.sh
 mkdir -p ~/curldev && cd ~/curldev && apt-get download libcurl4-openssl-dev
 dpkg-deb -x libcurl4-openssl-dev_*.deb root
 
-wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/test_host.sh
+wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/test_offline.sh   # офлайн, мгновенно
+wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/test_host.sh      # живой сайт
 ```
 
 Что проверяется на живом сайте (все проверки зелёные):
 
 - логин с неверным паролем отклоняется и возвращает сообщение сайта
-  «Неверный логин или пароль.» (значит, токен и POST-форма собираются правильно);
+  («Неверный логин или пароль.» либо «лимит попыток входа», если часто дёргать) —
+  значит, токен и POST-форма собираются правильно;
 - анонимный доступ к `/home/library` отклоняется с понятным текстом;
-- парсер на настоящей странице находит ~107 книг с заголовками и авторами
+- парсер на настоящей странице находит ~105 книг с заголовками и авторами
   (несколько авторов склеиваются через запятую, дубликаты схлопываются);
 - ссылка скачивания совпадает с кнопкой «Скачать» на сайте;
 - анонимное скачивание не создаёт файл-«пустышку», а распознаётся как HTML.
+
+Сохранённую страницу можно разобрать отдельно — удобно, если сайт переверстают:
+
+```bash
+# собрать пробу один раз
+g++ -std=c++14 -O1 -Iapp/src -I$HOME/curldev/root/usr/include/x86_64-linux-gnu \
+    tests/host_probe.cpp app/src/ata.cpp app/src/http.cpp \
+    app/src/util.cpp app/src/config.cpp -o $HOME/probe -l:libcurl.so.4
+
+$HOME/probe --parse $HOME/at-html/library.html
+```
+
+Вывод: «N bytes, M works, K titled, X with author», первые пять карточек и `PARSE OK`.
 
 ## Установка на ридер
 

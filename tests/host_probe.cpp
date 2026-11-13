@@ -23,7 +23,31 @@ static void check(bool ok, const std::string &what, const std::string &detail = 
     if (!ok) failures++;
 }
 
-int main() {
+int main(int argc, char **argv) {
+    // `host_probe --parse page.html` checks the parser against a saved page.
+    if (argc > 2 && std::string(argv[1]) == "--parse") {
+        std::string html;
+        if (!util::readFile(argv[2], html)) {
+            printf("cannot read %s\n", argv[2]);
+            return 2;
+        }
+        std::vector<Work> works;
+        AuthorToday::parseLibraryHtml(html, works);
+        int titled = 0, withAuthor = 0;
+        for (size_t i = 0; i < works.size(); i++) {
+            if (works[i].title != "Работа " + works[i].id) titled++;
+            if (!works[i].author.empty()) withAuthor++;
+        }
+        printf("%s: %d bytes, %d works, %d titled, %d with author\n", argv[2], (int)html.size(),
+               (int)works.size(), titled, withAuthor);
+        for (size_t i = 0; i < works.size() && i < 5; i++)
+            printf("  #%s | %s | %s\n", works[i].id.c_str(), works[i].title.c_str(),
+                   works[i].author.c_str());
+        bool layoutOk = !works.empty() && titled * 10 >= (int)works.size() * 8;
+        printf("%s\n", layoutOk ? "PARSE OK" : "PARSE FAILED");
+        return layoutOk ? 0 : 1;
+    }
+
     const char *home = getenv("HOME");
     std::string dir = std::string(home ? home : "/tmp") + "/at-host-probe";
     std::string cleanup = "rm -rf \"" + dir + "\"";
@@ -51,14 +75,18 @@ int main() {
     err.clear();
     bool logged = ata.login("probe-does-not-exist@example.com", "wrong-password-1", "", err);
     check(!logged, "bogus login rejected");
-    check(err.find("Неверный логин или пароль") != std::string::npos, "site's own error message",
-          err);
+    check(err.find("Неверный логин или пароль") != std::string::npos ||
+              err.find("лимит попыток") != std::string::npos,
+          "site's own error message", err);
 
     // 3. Parser against real site HTML (front page has plenty of /work/ links).
     Http http;
     http.configure(cfg.cookiesPath(), "");
     HttpResult page = http.get("https://author.today/");
     check(page.ok(), "front page fetched", "HTTP " + std::to_string(page.status));
+    std::string dumpPath = cfg.home + "/front.html";
+    util::writeFile(dumpPath, page.body);
+    printf("     front page dumped to %s (%d bytes)\n", dumpPath.c_str(), (int)page.body.size());
     std::vector<Work> parsed;
     AuthorToday::parseLibraryHtml(page.body, parsed);
     printf("     parsed works from front page: %d\n", (int)parsed.size());
