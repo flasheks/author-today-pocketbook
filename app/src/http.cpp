@@ -86,6 +86,17 @@ void initCurlOnce() {
     }
 }
 
+// Turns libcurl codes into something a reader user can act on.
+std::string friendlyCurlError(CURLcode rc) {
+    if (rc == CURLE_COULDNT_RESOLVE_HOST) return "нет сети или DNS — проверьте Wi-Fi";
+    if (rc == CURLE_COULDNT_CONNECT) return "не удалось подключиться — проверьте Wi-Fi";
+    if (rc == CURLE_OPERATION_TIMEDOUT) return "таймаут сети";
+    if (rc == CURLE_SSL_CONNECT_ERROR) return "TLS: ошибка соединения";
+    if (rc == CURLE_PEER_FAILED_VERIFICATION) return "TLS: сертификат не проверен (нет CA)";
+    if (rc == CURLE_SEND_ERROR || rc == CURLE_RECV_ERROR) return "соединение оборвалось";
+    return curl_easy_strerror(rc);
+}
+
 } // namespace
 
 Http::Http() {
@@ -157,7 +168,7 @@ HttpResult Http::get(const std::string &url, int timeoutSec) {
 
     CURLcode rc = curl_easy_perform(c);
     if (rc != CURLE_OK) {
-        result.error = curl_easy_strerror(rc);
+        result.error = friendlyCurlError(rc);
         long status = 0;
         curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
         result.status = status;
@@ -190,7 +201,7 @@ HttpResult Http::post(const std::string &url, const std::string &formBody, int t
 
     CURLcode rc = curl_easy_perform(c);
     if (rc != CURLE_OK) {
-        result.error = curl_easy_strerror(rc);
+        result.error = friendlyCurlError(rc);
         long status = 0;
         curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
         result.status = status;
@@ -235,7 +246,7 @@ HttpResult Http::download(const std::string &url, const std::string &destPath,
     fclose(f);
 
     if (rc != CURLE_OK) {
-        result.error = curl_easy_strerror(rc);
+        result.error = friendlyCurlError(rc);
         remove(destPath.c_str());
         return result;
     }

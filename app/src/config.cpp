@@ -1,17 +1,21 @@
 #include "config.h"
 
-#include <inkview.h>
+#include <cstdlib>
 
 #include "util.h"
 
 namespace {
-// FLASHDIR comes from inkview.h ("/mnt/ext1" on the device).
 const char *kFallbackHome = "/tmp/author.today";
+const char *kFallbackFlash = "/tmp";
 }
 
-void Config::init() {
-    std::string flash = FLASHDIR;
-    if (flash.empty() || !util::makeDirs(flash)) flash = kFallbackHome;
+void Config::init(const std::string &flashDir) {
+    std::string flash = flashDir;
+    if (flash.empty() || !util::makeDirs(flash)) {
+        const char *env = getenv("HOME");
+        flash = env && util::makeDirs(env) ? env : kFallbackFlash;
+        util::makeDirs(flash);
+    }
 
     home = flash + "/system/author.today";
     if (!util::makeDirs(home)) {
@@ -25,7 +29,7 @@ void Config::init() {
         util::makeDirs(books);
     }
 
-    if (format.empty()) format = "fb2";
+    if (format != "fb2" && format != "epub") format = "fb2";
 }
 
 std::string Config::file(const std::string &name) const { return home + "/" + name; }
@@ -48,6 +52,7 @@ void Config::load() {
         if (key == "login") login = value;
         else if (key == "format") format = value;
         else if (key == "lastSync") lastSync = value;
+        else if (key == "insecureTls") insecureTls = (value == "1" || value == "true");
     }
     if (format != "fb2" && format != "epub") format = "fb2";
 }
@@ -57,5 +62,6 @@ void Config::save() const {
     data += "login=" + login + "\n";
     data += "format=" + format + "\n";
     data += "lastSync=" + lastSync + "\n";
+    data += "insecureTls=" + std::string(insecureTls ? "1" : "0") + "\n";
     util::writeFile(file("config.ini"), data);
 }

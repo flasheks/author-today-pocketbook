@@ -54,6 +54,94 @@ std::string firstVisibleError(const std::string &html) {
     return "";
 }
 
+// Reads a JSON string starting at the first quote at/after `from`.
+std::string jsonStringAt(const std::string &json, size_t from) {
+    size_t q = json.find('"', from);
+    if (q == std::string::npos) return "";
+    std::string out;
+    for (size_t i = q + 1; i < json.size(); i++) {
+        char c = json[i];
+        if (c == '\\' && i + 1 < json.size()) {
+            char n = json[++i];
+            if (n == 'n') out += '\n';
+            else if (n == 't') out += '\t';
+            else if (n == 'r') out += '\r';
+            else if (n == 'u' && i + 4 < json.size()) {
+                unsigned cp = 0;
+                bool ok = true;
+                for (int k = 1; k <= 4; k++) {
+                    char h = json[i + k];
+                    int v;
+                    if (h >= '0' && h <= '9') v = h - '0';
+                    else if (h >= 'a' && h <= 'f') v = h - 'a' + 10;
+                    else if (h >= 'A' && h <= 'F') v = h - 'A' + 10;
+                    else { ok = false; break; }
+                    cp = cp * 16 + (unsigned)v;
+                }
+                if (ok) {
+                    i += 4;
+                    if (cp < 0x80) {
+                        out += (char)cp;
+                    } else if (cp < 0x800) {
+                        out += (char)(0xC0 | (cp >> 6));
+                        out += (char)(0x80 | (cp & 0x3F));
+                    } else {
+                        out += (char)(0xE0 | (cp >> 12));
+                        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+                        out += (char)(0x80 | (cp & 0x3F));
+                    }
+                }
+            } else {
+                out += n;
+            }
+            continue;
+        }
+        if (c == '"') return out;
+        out += c;
+    }
+    return out;
+}
+
+bool jsonBoolField(const std::string &json, const std::string &field, bool &value) {
+    size_t p = json.find("\"" + field + "\"");
+    if (p == std::string::npos) return false;
+    size_t colon = json.find(':', p);
+    if (colon == std::string::npos) return false;
+    size_t i = colon + 1;
+    while (i < json.size() && (unsigned char)json[i] <= ' ') i++;
+    if (json.compare(i, 4, "true") == 0) {
+        value = true;
+        return true;
+    }
+    if (json.compare(i, 5, "false") == 0) {
+        value = false;
+        return true;
+    }
+    return false;
+}
+
+std::string jsonFirstMessage(const std::string &json) {
+    size_t p = json.find("\"messages\"");
+    if (p == std::string::npos) return "";
+    size_t bracket = json.find('[', p);
+    if (bracket == std::string::npos) return "";
+    size_t q = json.find('"', bracket);
+    if (q == std::string::npos) return "";
+    return jsonStringAt(json, q);
+}
+
+// The library page shows books only for an authenticated session; the login link
+// shows up for anonymous visitors.
+bool pageLooksLoggedIn(const std::string &html) {
+    if (util::contains(html, "/account/logout")) return true;
+    std::vector<Work> works;
+    AuthorToday::parseLibraryHtml(html, works);
+    if (!works.empty()) return true;
+    if (util::contains(html, "href=\"/account/login\"")) return false;
+    if (util::findCI(html, "showLoginModal") != std::string::npos) return false;
+    return false;
+}
+
 std::string extractUserName(const std::string &html) {
     // The account menu links to /u/<login> and shows its title next to the avatar.
     size_t pos = html.find("href=\"/u/");
@@ -86,6 +174,7 @@ const char *AuthorToday::baseUrl() { return kBase; }
 void AuthorToday::setup(const Config &cfg) {
     cfg_ = cfg;
     http_.configure(cfg_.cookiesPath(), "");
+    http_.setInsecureTls(cfg_.insecureTls);
 }
 
 bool AuthorToday::hasCookies() const { return util::fileExists(cfg_.cookiesPath()); }
@@ -109,7 +198,7 @@ bool AuthorToday::checkSession(std::string &userName) {
         log("session check failed: " + lastError_);
         return false;
     }
-    bool loggedIn = !util::contains(page.body, "showLoginModal");
+    bool loggedIn = pageLooksLoggedIn(page.body);
     if (loggedIn) userName = extractUserName(page.body);
     log(std::string("session: ") + (loggedIn ? "logged in" : "anonymous"));
     return loggedIn;
@@ -144,9 +233,24 @@ bool AuthorToday::login(const std::string &user, const std::string &password,
         return false;
     }
 
+    // The login endpoint answers with JSON:
+    //   {"isSuccessful":false,"isWarning":false,"messages":["Неверный логин или пароль."],"data":null}
+    bool verdict = false;
+    if (jsonBoolField(post.body, "isSuccessful", verdict)) {
+        if (verdict) {
+            log("login ok (json) for " + user);
+            return true;
+        }
+        std::string message = jsonFirstMessage(post.body);
+        err = message.empty() ? "Неверный логин или пароль." : message;
+        log("login rejected: " + err);
+        return false;
+    }
+
+    // Fallback for the older HTML flow, in case the endpoint changes back.
     std::string name;
     if (checkSession(name)) {
-        log("login ok for " + user);
+        log("login ok (html) for " + user);
         return true;
     }
 
@@ -167,6 +271,98 @@ void AuthorToday::logout() {
     log("logout");
 }
 
+void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &works) {
+    works.clear();
+
+    // A work is linked several times on a page (cover, title, "read" button).
+    // The cover link carries only a badge ("Эксклюзив"), the title link carries the
+    // real name, so we keep the longest anchor text for every work id.
+    struct Found {
+        std::string id;
+        std::string title;
+        size_t titleEnd;
+    };
+    std::vector<Found> found;
+
+    size_t pos = 0;
+    while ((pos = html.find("href=\"/work/", pos)) != std::string::npos) {
+        size_t idStart = pos + 12;  // strlen("href=\"/work/")
+        size_t idEnd = idStart;
+        while (idEnd < html.size() && html[idEnd] >= '0' && html[idEnd] <= '9') idEnd++;
+        if (idEnd == idStart) {
+            pos = idEnd;
+            continue;
+        }
+        std::string id = html.substr(idStart, idEnd - idStart);
+        size_t anchorStart = html.rfind('<', pos);
+        std::string text =
+            anchorStart == std::string::npos ? std::string() : anchorText(html, anchorStart, 300);
+        size_t anchorEnd = html.find("</a>", idEnd);
+        if (anchorEnd == std::string::npos) anchorEnd = idEnd;
+
+        size_t existing = found.size();
+        for (size_t i = 0; i < found.size(); i++) {
+            if (found[i].id == id) {
+                existing = i;
+                break;
+            }
+        }
+        if (existing == found.size()) {
+            Found f;
+            f.id = id;
+            f.title = text;
+            f.titleEnd = anchorEnd;
+            found.push_back(f);
+        } else if (text.size() > found[existing].title.size()) {
+            found[existing].title = text;
+            found[existing].titleEnd = anchorEnd;
+        }
+        pos = idEnd;
+    }
+
+    works.reserve(found.size());
+    for (size_t i = 0; i < found.size(); i++) {
+        Work w;
+        w.id = found[i].id;
+        w.title = found[i].title.empty() ? ("Работа " + found[i].id) : found[i].title;
+
+        // Authors follow the title inside the same card: <div class="bookcard-authors">
+        // with one or more /u/<login>/works links. The window must not leak into the
+        // next book card.
+        size_t windowEnd = found[i].titleEnd + 900;
+        size_t nextWork = html.find("href=\"/work/", found[i].titleEnd);
+        if (nextWork != std::string::npos && nextWork < windowEnd) windowEnd = nextWork;
+        size_t cardEnd = html.find("<div class=\"bookcard\"", found[i].titleEnd);
+        if (cardEnd != std::string::npos && cardEnd < windowEnd) windowEnd = cardEnd;
+        size_t p = found[i].titleEnd;
+        int authors = 0;
+        while (p < windowEnd && authors < 3) {
+            size_t u = html.find("href=\"/u/", p);
+            if (u == std::string::npos || u > windowEnd) break;
+            size_t anchor = html.rfind('<', u);
+            if (anchor != std::string::npos) {
+                std::string name = anchorText(html, anchor, 120);
+                if (!name.empty()) {
+                    if (!w.author.empty()) w.author += ", ";
+                    w.author += name;
+                    authors++;
+                }
+            }
+            size_t close = html.find("</a>", u);
+            p = close == std::string::npos ? u + 4 : close + 4;
+        }
+        works.push_back(w);
+    }
+}
+
+std::string AuthorToday::downloadUrl(const std::string &id, const std::string &format,
+                                     const std::string &title) {
+    std::string slug = "at-b" + id;
+    if (!title.empty()) slug += "-" + util::slugify(title, 50);
+    return std::string(kBase) + "/work/download?id=" + id + "&type=" + format +
+           "&trial=False&fileName=" + util::urlEncode(slug) + "&withoutImages=True";
+}
+
 bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool network) {
     if (!network) {
         loadCachedLibrary(works);
@@ -179,7 +375,7 @@ bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool 
         loadCachedLibrary(works);
         return false;
     }
-    if (util::contains(page.body, "showLoginModal")) {
+    if (!pageLooksLoggedIn(page.body)) {
         err = "Нужно войти в аккаунт author.today";
         loadCachedLibrary(works);
         return false;
@@ -187,40 +383,7 @@ bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool 
     util::writeFile(cfg_.libraryHtmlPath(), page.body);
 
     std::vector<Work> parsed;
-    std::vector<std::string> seen;
-    size_t pos = 0;
-    while ((pos = page.body.find("href=\"/work/", pos)) != std::string::npos) {
-        size_t idStart = pos + 12;  // strlen("href=\"/work/")
-        size_t idEnd = idStart;
-        while (idEnd < page.body.size() && page.body[idEnd] >= '0' && page.body[idEnd] <= '9') idEnd++;
-        std::string id = page.body.substr(idStart, idEnd - idStart);
-        size_t anchor = page.body.rfind('<', pos);
-        if (id.empty() || anchor == std::string::npos) {
-            pos = idEnd;
-            continue;
-        }
-        bool duplicate = false;
-        for (size_t i = 0; i < seen.size(); i++) {
-            if (seen[i] == id) { duplicate = true; break; }
-        }
-        if (duplicate) {
-            pos = idEnd;
-            continue;
-        }
-        Work w;
-        w.id = id;
-        w.title = anchorText(page.body, anchor, 300);
-        // Author link is usually placed right after the title.
-        size_t authorPos = page.body.find("href=\"/u/", idEnd);
-        if (authorPos != std::string::npos && authorPos - idEnd < 4000) {
-            size_t authorAnchor = page.body.rfind('<', authorPos);
-            if (authorAnchor != std::string::npos) w.author = anchorText(page.body, authorAnchor, 120);
-        }
-        if (w.title.empty()) w.title = "Работа " + id;
-        seen.push_back(id);
-        parsed.push_back(w);
-        pos = idEnd;
-    }
+    parseLibraryHtml(page.body, parsed);
 
     if (parsed.empty()) {
         err = "В списке библиотеки не найдено книг";
@@ -291,8 +454,7 @@ bool AuthorToday::download(const Work &work, const std::string &format, std::str
     std::string slug = "at-b" + work.id;
     if (!work.title.empty()) slug += "-" + util::slugify(work.title, 50);
 
-    std::string url = std::string(kBase) + "/work/download?id=" + work.id + "&type=" + format +
-                      "&trial=False&fileName=" + util::urlEncode(slug) + "&withoutImages=True";
+    std::string url = downloadUrl(work.id, format, work.title);
     std::string temp = cfg_.home + "/download.tmp";
     remove(temp.c_str());
 

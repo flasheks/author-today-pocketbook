@@ -1,35 +1,79 @@
 # author.today — разведка API
 
-Всё ниже проверено запросами к живому сайту (без авторизации, где это возможно).
-Официального публичного API у сайта нет, поэтому используется та же схема, что у веб-клиента.
+Всё ниже проверено запросами к живому сайту (без авторизации, где это возможно) и
+автоматическими прогонами `scripts/test_host.sh`.
+
+Официального публичного API у сайта нет, поэтому используется та же схема, что у
+веб-клиента и мобильного приложения.
 
 ## Базовый хост
 
 `https://author.today` — ASP.NET MVC, формы с `__RequestVerificationToken` (antiforgery),
-сессия в cookies (`.AspNetCore.Cookies` / `__RequestVerificationToken` и др.).
+сессия в cookies. Есть две «морды»: обычная и мобильная (`POST /home/switch-view`).
 
-Полезно: у сайта есть «мобильная версия» — `POST /home/switch-view` (переключает макет).
-
-## Вход
+## Вход — важное: endpoint отвечает JSON, а не редиректом
 
 1. `GET /account/login` → HTML с:
    - `input[name=__RequestVerificationToken]` (hidden, обязателен в POST),
-   - `input[name=Login]` (email/логин),
+   - поле `Login` (e-mail/логин),
    - компонент `input-password` (поле `Password`),
-   - `input[name=Code]` — код подтверждения (двухэтапный вход / вход по коду с почты),
+   - `input[name=Code]` — код подтверждения (двухэтапный вход / код на почту),
    - `input[name=RememberMe]` (hidden, `True`).
-2. `POST /account/login` c form-urlencoded:
+2. `POST /account/login`, `application/x-www-form-urlencoded`:
    `__RequestVerificationToken`, `Login`, `Password`, `RememberMe=True`, при необходимости `Code`.
-   Ответ: 302 на исходную страницу (успех) либо 200 с текстом ошибки в `validation-summary`.
 
-**Важно:** возможен сценарий «код на почту» — тогда в приложении нужно запросить код у пользователя.
-Долгоживущая сессия достигается за счёт `RememberMe=True` (persistent cookie).
+Ответ — **JSON** (проверено 2026-11, `Content-Type: application/json`):
 
-## Моя библиотека
+```json
+{
+  "isSuccessful": false,
+  "isWarning": false,
+  "messages": ["Неверный логин или пароль."],
+  "data": null
+}
+```
 
-`GET /home/library` — под авторизацией; анониму отдаёт страницу с кнопкой «Войти».
-Содержит списки «Купленные», «Подписки», «Отложенные» и т.п. — точную разметку снимаем
-после первого реального входа (сохраняем HTML в отладочный лог).
+- `isSuccessful: false` → показываем `messages[0]` как есть.
+- `isSuccessful: true` → сессия установлена, cookie остаётся надолго благодаря `RememberMe`.
+
+Приложение сначала смотрит на JSON, и только если разметка вдруг вернётся к старой
+(HTML + редирект) — проверяет сессию по странице `/home/library`.
+
+## Признак авторизации на странице
+
+У анонима `/home/library` отдаёт страницу **без** книг и **без** `showLoginModal`
+(в 2026-11 там 0 ссылок `/work/`), поэтому «вошёл/не вошёл» определяется так:
+
+- есть `/account/logout` → вошёл;
+- есть хотя бы одна распознанная книга (`/work/<id>`) → вошёл;
+- есть `href="/account/login"` или `showLoginModal` → не вошёл.
+
+## Разметка карточки книги (главная, библиотека)
+
+```html
+<div class="bookcard">
+  <div class="bookcard-content">
+    <div class="book-cover">
+      <a data-pjax href="/work/682610" class="book-cover-content ">
+        <noindex><div class="ribbon"><span>Эксклюзив</span></div></noindex>
+        <div class="cover-image"><img data-src="…" alt="Обложка"/></div>
+      </a>
+    </div>
+  </div>
+  <div class="bookcard-footer">
+    <div class="bookcard-title"><noindex><a href="/work/682610">Наследник $$$ уровня ХI</a></noindex></div>
+    <div class="bookcard-authors"><noindex><a href="/u/aesler/works">Андрей Еслер</a>,
+      <a href="/u/siriusdrejk/works">Сириус Дрейк</a></noindex></div>
+  </div>
+</div>
+```
+
+Из этого следуют правила парсера:
+
+- одна книга = несколько ссылок `/work/<id>`: обложка несёт только бейдж («Эксклюзив»),
+  заголовок — во втором якоре. Поэтому берём **самый длинный текст** среди якорей одного id.
+- авторы — ссылки `/u/<login>/works` сразу после заголовка, до следующей книги
+  (`href="/work/`), максимум 3, склеиваем через `, `.
 
 ## Скачивание книги
 
@@ -39,30 +83,22 @@
 GET /work/download?id=<workId>&type=fb2|epub&trial=False&fileName=<slug>-b<workId>&withoutImages=True
 ```
 
-- `type`: `fb2`, `epub` (есть и другие форматы — pdf для некоторых произведений).
-- `trial=False`
-- `withoutImages=True` — облегчённый вариант (картинки не включаются, если файл > 50 МБ;
-  на странице бывает предупреждение «Скачивание с картинками недоступно…»).
-- Доступно зарегистрированным пользователям; для платных произведений — только при наличии
-  покупки (в разметке страницы это флаг `isPurchased` / `allowDownloads` у компонента `buy-button`).
-
-Пример метаданных со страницы произведения (`<buy-button params='...'>`, JSON):
-
-```json
-{"price":150.0,"workId":675805,"workStatus":"Subscription","workTitle":"...",
- "downloadText":"Скачивать могут только зарегистрированные пользователи",
- "allowDownloads":true,"fB2FileMaxSize":50,"isPurchased":false}
-```
+- `type`: `fb2`, `epub` (для части произведений — pdf).
+- `withoutImages=True` — облегчённый вариант (картинки не включаются; на странице бывает
+  предупреждение «Скачивание с картинками недоступно, так как размер файла превышает 50 мб»).
+- Доступно зарегистрированным пользователям; для платных произведений — только при покупке.
+- Для анонима/без доступа возвращается **HTML-страница** (логин или ошибка), а не файл —
+  приложение это распознаёт по первым байтам и по `Content-Type`.
+- Метаданные на странице произведения (`<buy-button params='…'>`, JSON):
+  `{"price":150.0,"workStatus":"Subscription","allowDownloads":true,"isPurchased":false,…}`
 
 ## Онлайн-чтение глав
 
-- `GET /reader/<workId>` — читалка, выбирает первую доступную главу.
-- `GET /reader/<workId>/<chapterId>` — конкретная глава (HTML).
-
-Пригодится, если позже захотим читать подписочные главы прямо на ридере (парсить HTML → текст).
+- `GET /reader/<workId>`, `GET /reader/<workId>/<chapterId>` — HTML главы.
+  Пригодится, если позже делать читалку подписочных глав на ридере.
 
 ## Ограничения
 
-- Только личный аккаунт и только тот контент, который уже открыт аккаунту (покупки/бесплатное).
+- Только личный аккаунт и только тот контент, который уже открыт аккаунту.
 - Обход платного доступа и подписки не делаем.
 - Запросы редкие, с кэшем и паузами — не создаём нагрузку.

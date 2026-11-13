@@ -9,8 +9,11 @@ struct Config {
     std::string login;   // remembered e-mail/login (password is never stored)
     std::string format;  // fb2 | epub
     std::string lastSync;
+    bool insecureTls = false;  // opt-in fallback when the firmware has no CA bundle
 
-    void init();
+    // flashDir is the reader's user partition (FLASHDIR from inkview.h, "/mnt/ext1").
+    // Passing it explicitly keeps this module testable on a normal PC.
+    void init(const std::string &flashDir);
     void load();
     void save() const;
 

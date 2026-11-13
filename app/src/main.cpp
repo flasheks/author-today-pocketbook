@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,7 @@ enum Action {
     A_PAGE_NEXT,
     A_ADD_BY_ID,
     A_TOGGLE_FORMAT,
+    A_TOGGLE_TLS,
     A_LOGOUT,
     A_WORK_BASE = 1000
 };
@@ -75,6 +77,20 @@ const int MARGIN = 40;
 
 void refresh();
 void onIdTyped(char *value);
+
+// Device-side trace: the only way to debug a launch on the reader is a file on
+// the user partition, read later over USB.
+void appLog(const std::string &line) {
+    FILE *f = fopen(g.cfg.debugLogPath().c_str(), "a");
+    if (!f) return;
+    time_t now = time(nullptr);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    char stamp[32];
+    strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
+    fprintf(f, "[%s] app: %s\n", stamp, line.c_str());
+    fclose(f);
+}
 
 ifont *openFontSafe(const char *name, int size) {
     ifont *font = OpenFont(name, size, 1);
@@ -163,6 +179,7 @@ void updateProgress(int percent) {
 void downloadWork(size_t index) {
     if (index >= g.works.size()) return;
     Work work = g.works[index];
+    appLog("download start #" + work.id + " (" + g.cfg.format + ")");
     showBusy("Скачивание", work.title);
     ProgressFn progress = [](long long done, long long total) {
         int percent = total > 0 ? (int)(done * 100 / total) : 0;
@@ -171,10 +188,12 @@ void downloadWork(size_t index) {
     std::string path;
     std::string err;
     if (!g.ata.download(work, g.cfg.format, path, err, progress)) {
+        appLog("download failed #" + work.id + ": " + err);
         refresh();
         Message(ICON_ERROR, "Скачивание", err.c_str(), 9000);
         return;
     }
+    appLog("download ok #" + work.id + " -> " + path);
     g.works[index].localPath = path;
     g.status = "Скачано: " + util::basenameOf(path);
 
@@ -198,6 +217,8 @@ void syncLibrary() {
     std::string err;
     bool ok = g.ata.fetchLibrary(works, err, true);
     g.works = works;
+    appLog(std::string("library: ") + (ok ? "ok" : "fail") + ", " +
+           std::to_string((int)works.size()) + " works" + (err.empty() ? "" : ", " + err));
     if (ok) {
         g.screen = SC_LIBRARY;
         g.page = 0;
@@ -218,10 +239,12 @@ void doLogin() {
     showBusy("Вход", "Проверяем аккаунт…");
     std::string err;
     if (!g.ata.login(g.loginField, g.passField, g.codeField, err)) {
+        appLog("login failed: " + err);
         refresh();
         Message(ICON_ERROR, "Вход", err.c_str(), 9000);
         return;
     }
+    appLog("login ok");
     g.cfg.login = g.loginField;
     g.cfg.save();
     std::string name;
@@ -409,18 +432,27 @@ void drawSettings() {
     button(MARGIN + 320, y, 300, 100, fb2 ? "EPUB" : "EPUB  ✓", A_TOGGLE_FORMAT, !fb2);
     y += 150;
 
+    text(MARGIN, y, g.width - 2 * MARGIN, 60, "TLS (нужно, если нет Wi-Fi с проверкой)", g.fontSmall,
+         DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
+    y += 60;
+    button(MARGIN, y, g.width - 2 * MARGIN, 100,
+           g.cfg.insecureTls ? "Непроверенный сертификат: включён" : "Непроверенный сертификат: выключен",
+           A_TOGGLE_TLS, g.cfg.insecureTls);
+    y += 130;
+
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Папка для книг: " + g.cfg.books, g.fontSmall,
          DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
     y += 60;
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Служебные файлы: " + g.cfg.home, g.fontSmall,
          DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
-    y += 100;
+    y += 90;
     button(MARGIN, y, g.width - 2 * MARGIN, 110, "Выйти из аккаунта (сбросить cookies)", A_LOGOUT,
            false);
-    y += 150;
-    text(MARGIN, y, g.width - 2 * MARGIN, 160,
+    y += 140;
+    text(MARGIN, y, g.width - 2 * MARGIN, 200,
          "Скачиваются только книги, доступные вашему аккаунту. Приложение не обходит платный "
-         "доступ и не хранит пароль: остаются только cookies сессии.",
+         "доступ и не хранит пароль: остаются только cookies сессии. Включайте непроверенный "
+         "TLS только если без него не работает.",
          g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_TOP);
     footerBack();
 }
@@ -451,6 +483,8 @@ void goLibrary() {
 
 void onTouch(int x, int y) {
     int action = hitTest(x, y);
+    appLog("touch " + std::to_string(x) + "," + std::to_string(y) + " -> " +
+           std::to_string(action));
     if (action == A_NONE) return;
 
     if (action >= A_WORK_BASE) {
@@ -506,6 +540,13 @@ void onTouch(int x, int y) {
             g.cfg.save();
             refresh();
             break;
+        case A_TOGGLE_TLS:
+            g.cfg.insecureTls = !g.cfg.insecureTls;
+            g.cfg.save();
+            g.ata.setup(g.cfg);
+            appLog(std::string("insecure tls: ") + (g.cfg.insecureTls ? "on" : "off"));
+            refresh();
+            break;
         case A_LOGOUT:
             g.ata.logout();
             g.userName.clear();
@@ -524,7 +565,7 @@ int handler(int type, int par1, int par2) {
             OpenScreen();
             g.width = ScreenWidth();
             g.height = ScreenHeight();
-            g.cfg.init();
+            g.cfg.init(FLASHDIR);
             g.cfg.load();
             g.ata.setup(g.cfg);
             g.fontTitle = openFontSafe(DEFAULTFONTB, 54);
@@ -533,6 +574,8 @@ int handler(int type, int par1, int par2) {
             g.fontSmall = openFontSafe(DEFAULTFONT, 30);
             g.initialized = true;
             g.loginField = g.cfg.login;
+            appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +
+                   g.cfg.home + " books=" + g.cfg.books);
             g.ata.loadCachedLibrary(g.works);
             if (!g.works.empty()) {
                 g.status = "Список из кэша: " + std::to_string((int)g.works.size()) + " книг";
@@ -563,6 +606,7 @@ int handler(int type, int par1, int par2) {
         }
 
         case EVT_KEYPRESS:
+            appLog("key 0x" + std::to_string(par1));
             if (par1 == IV_KEY_BACK || par1 == IV_KEY_HOME) {
                 if (g.screen == SC_HOME) {
                     CloseApp();

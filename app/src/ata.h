@@ -33,6 +33,11 @@ public:
     void loadCachedLibrary(std::vector<Work> &works) const;
     void saveLibrary(const std::vector<Work> &works) const;
 
+    // Pure helpers, exposed so they can be tested on a normal PC.
+    static void parseLibraryHtml(const std::string &html, std::vector<Work> &works);
+    static std::string downloadUrl(const std::string &id, const std::string &format,
+                                   const std::string &title);
+
     // Downloads one work, returns final path on the device.
     bool download(const Work &work, const std::string &format, std::string &savedPath,
                   std::string &err, const ProgressFn &progress);
