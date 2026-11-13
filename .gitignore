@@ -1,0 +1,16 @@
+﻿# build
+/build/
+/sdk/
+*.o
+*.so
+*.a
+# app packages
+*.app
+*.zip
+# local env
+.env
+secrets*
+# VS / editors
+.vs/
+.idea/
+*.user
