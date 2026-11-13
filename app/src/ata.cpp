@@ -7,7 +7,11 @@
 
 namespace {
 
-const char *kBase = "https://author.today";
+// ATA_BASE_URL lets the test harness point the app at a local fake site.
+#ifndef ATA_BASE_URL
+#define ATA_BASE_URL "https://author.today"
+#endif
+const char *kBase = ATA_BASE_URL;
 
 // Extracts the value of an attribute inside the first <input ...> tag that also
 // contains the given name attribute. Handles both attribute orders.

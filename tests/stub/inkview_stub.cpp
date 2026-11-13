@@ -462,11 +462,32 @@ void InkViewMain(iv_handler h) { runScenario(h); }
 void OpenKeyboard(const char *title, char *buffer, int maxlen, int flags,
                   iv_keyboardhandler hproc) {
     fprintf(stderr, "[stub] keyboard \"%s\" (flags 0x%x)\n", title ? title : "", flags);
-    const char *typed = getenv("AT_KEYBOARD_TEXT");
-    if (typed && buffer && maxlen > 0) {
-        strncpy(buffer, typed, (size_t)maxlen);
-        buffer[maxlen] = 0;
+    // AT_KEYBOARD_TEXTS is a '|'-separated queue: one entry per keyboard call.
+    static int call = 0;
+    static std::vector<std::string> queue;
+    if (queue.empty()) {
+        const char *all = getenv("AT_KEYBOARD_TEXTS");
+        if (!all) all = getenv("AT_KEYBOARD_TEXT");
+        if (all) {
+            std::string remaining = all;
+            size_t pos = 0;
+            while (pos <= remaining.size()) {
+                size_t bar = remaining.find('|', pos);
+                if (bar == std::string::npos) {
+                    queue.push_back(remaining.substr(pos));
+                    break;
+                }
+                queue.push_back(remaining.substr(pos, bar - pos));
+                pos = bar + 1;
+            }
+        }
     }
+    if (call < (int)queue.size() && buffer && maxlen > 0) {
+        strncpy(buffer, queue[call].c_str(), (size_t)maxlen);
+        buffer[maxlen] = 0;
+        fprintf(stderr, "[stub] typed \"%s\"\n", buffer);
+    }
+    call++;
     if (hproc) hproc(buffer);
 }
 

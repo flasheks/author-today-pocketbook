@@ -4,7 +4,9 @@
 # The SDK is expected at $SDK (default ~/pbsdk/SDK-B288) - clone it inside WSL:
 #   git clone --depth 1 --branch 6.5 https://github.com/pocketbook/SDK_6.3.0 ~/pbsdk
 #
-# Usage: bash /path/to/repo/scripts/build.sh
+# Usage:
+#   bash scripts/build.sh                                  # real site
+#   BASE_URL=http://127.0.0.1:8099 bash scripts/build.sh    # test build against a local fake
 set -euo pipefail
 
 SDK="${SDK:-$HOME/pbsdk/SDK-B288}"
@@ -15,13 +17,20 @@ export LD_LIBRARY_PATH="$SDK/usr/lib:${LD_LIBRARY_PATH:-}"
 SYSROOT="$SDK/usr/arm-obreey-linux-gnueabi/sysroot"
 CXX="arm-obreey-linux-gnueabi-g++"
 OUTDIR="$ROOT/build"
-OUT="$OUTDIR/author.today.app"
 mkdir -p "$OUTDIR"
 
+DEFS=()
+if [ -n "${BASE_URL:-}" ]; then
+    DEFS+=("-DATA_BASE_URL=\"$BASE_URL\"")
+    OUT="${OUT:-$OUTDIR/author.today.lab.app}"
+else
+    OUT="${OUT:-$OUTDIR/author.today.app}"
+fi
 SRC=("$ROOT"/app/src/*.cpp)
 
 echo ">> $CXX ${#SRC[@]} files -> $OUT"
-"$CXX" -std=c++14 -O2 -g -DPLATFORM_FC -fsigned-char \
+echo ">> defines: -DPLATFORM_FC ${DEFS[*]:-}"
+"$CXX" -std=c++14 -O2 -g -DPLATFORM_FC -fsigned-char "${DEFS[@]}" \
     -Wall -Wextra -Wno-unused-parameter \
     -march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp \
     --sysroot="$SYSROOT" \

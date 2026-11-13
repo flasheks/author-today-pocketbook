@@ -1,0 +1,21 @@
+# Full happy path against the local fake site (BASE_URL build):
+# login -> library -> download -> FB2 on disk -> open in the reader.
+
+shot 01-home
+
+# "Войти / сменить аккаунт"
+touch 600 560
+shot 02-login
+
+# e-mail and password are supplied by AT_KEYBOARD_TEXTS (queue, '|'-separated)
+touch 600 200
+touch 600 350
+shot 03-login-typed
+
+# "Войти" -> POST /account/login -> JSON ok -> library sync
+touch 400 1600
+shot 04-library
+
+# first row: download from the fake /work/download and offer to open
+touch 600 200
+shot 05-after-download

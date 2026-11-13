@@ -71,6 +71,7 @@ wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/build.sh
 | `scripts/build.sh` | кросс-сборка приложения |
 | `scripts/verify_abi.sh` | проверка, что `.app` загрузится: все NEEDED-библиотеки и импортируемые символы есть в прошивке |
 | `scripts/run_stub.sh` | **прогон настоящего `.app` под qemu-arm** с заглушкой InkView и PNG-скриншотами |
+| `scripts/smoke_e2e.sh` | полный путь на локальном «двойнике» сайта: вход → библиотека → скачивание → FB2 на диске → открытие |
 | `scripts/smoke_ui.sh` | UI-смоук по трём сценариям (экраны, пагинация, открытие книги, реальный HTTPS) |
 | `scripts/test_host.sh` | прогон реального протокола на ПК: логин, парсинг живой страницы, отказ при отсутствии доступа |
 | `scripts/test_util.sh` | юнит-тесты чистых функций (на хосте, без SDK) |
@@ -109,6 +110,25 @@ wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/smoke_ui.sh          # прове
 
 Текст на скриншотах транслитерирован — это особенность шрифта заглушки, на ридере
 рисуется штатными шрифтами PocketBook.
+
+### Полный путь на «двойнике» сайта
+
+`scripts/smoke_e2e.sh` поднимает локальный сервер (`tests/stub/fake_server.py`), который
+отвечает как author.today: HTML с CSRF-токеном, JSON на вход, карточки библиотеки, FB2 на
+`/work/download`. Приложение собирается с `BASE_URL=http://127.0.0.1:8099` (это просто
+`-DATA_BASE_URL`, продакшн-сборка не меняется) и проходит весь путь:
+
+```
+login POST -> {"isSuccessful": true} + cookie
+GET /home/library -> 2 книги (заголовки, авторы)
+GET /work/download?id=2001 -> FB2
+  -> Books/AuthorToday/at-b2001-naslednik-urovnya-hi.fb2 (валидный XML)
+  -> OpenBook() вызван, строка помечена «скачано»
+```
+
+Проверки идут по трём логам: сервера (какие запросы пришли), приложения
+(`debug.log`: `login ok`, `library: ok, 2 works`, `download ok`) и заглушки
+(`OpenBook`, отрисованный текст).
 
 ## Проверка без ридера
 
