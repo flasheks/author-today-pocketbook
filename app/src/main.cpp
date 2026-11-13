@@ -297,8 +297,10 @@ void onEditDone(char *value) {
 void openEditor(const char *title, const std::string &initial, int flags, int target) {
     snprintf(g_editBuffer, sizeof(g_editBuffer), "%s", initial.c_str());
     g.editTarget = target;
+    // OpenKeyboard is asynchronous: it returns while the keyboard is on screen.
+    // Repainting here would immediately draw over it (and close it on the Era),
+    // so the screen is refreshed from the keyboard callback instead.
     OpenKeyboard(title, g_editBuffer, sizeof(g_editBuffer) - 1, flags, onEditDone);
-    refresh();
 }
 
 void onIdTyped(char *value) {
@@ -376,6 +378,11 @@ void drawLogin() {
     text(MARGIN, y + 75, g.width - 2 * MARGIN, 60, codeShown, g.fontText, BLACK,
          ALIGN_LEFT | VALIGN_MIDDLE);
     addHit(MARGIN, y, g.width - 2 * MARGIN, rowH, A_EDIT_CODE);
+
+    text(MARGIN, y + rowH + 10, g.width - 2 * MARGIN, 70,
+         "Вход по e-mail и паролю. Аккаунт через VK ID: задайте пароль на сайте "
+         "(или «забыли пароль»), затем войдите здесь.",
+         g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_TOP);
 
     button(MARGIN, footerTop(), g.width - 2 * MARGIN - 300, 100, "Войти", A_DO_LOGIN, true);
     footerBack();
@@ -595,7 +602,6 @@ void onTouch(int x, int y) {
             g.editTarget = 4;
             OpenKeyboard("Номер произведения", g_editBuffer, sizeof(g_editBuffer) - 1, KBD_NUMERIC,
                          onIdTyped);
-            refresh();
             break;
         case A_TOGGLE_FORMAT:
             g.cfg.format = (g.cfg.format == "fb2") ? "epub" : "fb2";

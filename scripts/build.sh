@@ -28,16 +28,42 @@ else
 fi
 SRC=("$ROOT"/app/src/*.cpp)
 
+# Firmware 6.10 dropped some shared libraries that older SDKs linked against
+# (see MobileRead "Help debugging application crash on 6.10 firmwares").
+#   STATIC_DEPS=1  curl/cares/zlib + libstdc++/libgcc are linked in; ssl/crypto stay shared
+#   PORTABLE=1     same, plus rpath /mnt/ext1/system/lib/author.today so our own
+#                  libssl/libcrypto can be shipped next to the app (see scripts/prepare_libs.sh)
+LINK=(-linkview)
+EXTRA_CXX=()
+RPATH=()
+if [ "${STATIC_DEPS:-0}" = "1" ] || [ "${PORTABLE:-0}" = "1" ]; then
+    # The SDK ships three static curl builds; only libcurl-openssl avoids NSPR.
+    # c-ares does DNS, zlib does gzip: both are static here, so only ssl/crypto
+    # remain as shared dependencies.
+    LINK+=(-Wl,-Bstatic
+           "$SYSROOT/libcurl-openssl/usr/lib/libcurl.a"
+           -lcares -lz
+           -Wl,-Bdynamic
+           -lssl -lcrypto -lpthread -ldl)
+    EXTRA_CXX+=(-static-libstdc++ -static-libgcc)
+else
+    LINK+=(-lcurl -lssl -lcrypto -lpthread)
+fi
+if [ "${PORTABLE:-0}" = "1" ]; then
+    RPATH+=(-Wl,-rpath,/mnt/ext1/system/lib/author.today
+            -Wl,-rpath-link,"$SYSROOT/usr/lib")
+fi
+
 echo ">> $CXX ${#SRC[@]} files -> $OUT"
-echo ">> defines: -DPLATFORM_FC ${DEFS[*]:-}"
-"$CXX" -std=c++14 -O2 -g -DPLATFORM_FC -fsigned-char "${DEFS[@]}" \
+echo ">> defines: -DPLATFORM_FC ${DEFS[*]:-}  STATIC_DEPS=${STATIC_DEPS:-0} PORTABLE=${PORTABLE:-0}"
+"$CXX" -std=c++14 -O2 -g -DPLATFORM_FC -fsigned-char "${DEFS[@]}" "${EXTRA_CXX[@]}" \
     -Wall -Wextra -Wno-unused-parameter \
     -march=armv7-a -mtune=cortex-a8 -mfpu=neon -mfloat-abi=softfp \
     --sysroot="$SYSROOT" \
     -I"$SYSROOT/usr/local/include" -I"$SYSROOT/usr/include" \
     "${SRC[@]}" -o "$OUT" \
     -L"$SYSROOT/usr/local/lib" -L"$SYSROOT/usr/lib" \
-    -linkview -lcurl -lssl -lcrypto -lpthread
+    "${RPATH[@]}" "${LINK[@]}"
 
 arm-obreey-linux-gnueabi-strip --strip-unneeded "$OUT" 2>/dev/null || true
 

@@ -97,6 +97,24 @@ try {
 }
 Write-Host "Copied to: $target"
 
+# Portable build: ship our own libssl/libcrypto, because firmware 6.10 does not
+# necessarily provide the versions the older SDK links against. The binary has
+# rpath /mnt/ext1/system/lib/author.today.
+$libsSrc = Join-Path (Split-Path -Parent $app.FullName) "portable-libs"
+if (Test-Path -LiteralPath $libsSrc) {
+    $libsDst = Join-Path $root "system\lib\author.today"
+    if (-not (Test-Path -LiteralPath $libsDst)) {
+        New-Item -ItemType Directory -Path $libsDst -Force | Out-Null
+    }
+    $libFiles = Get-ChildItem -LiteralPath $libsSrc -Filter "*.so*" -File
+    foreach ($lib in $libFiles) {
+        Copy-Item -LiteralPath $lib.FullName -Destination (Join-Path $libsDst $lib.Name) -Force
+    }
+    Write-Host ("Libraries copied: {0} file(s) -> {1}" -f $libFiles.Count, $libsDst)
+} else {
+    Write-Host "No portable-libs folder; the app will use the firmware's libraries."
+}
+
 if ($Run) {
     Write-Host ""
     Write-Host "On the reader:"
