@@ -79,7 +79,11 @@ int main(int argc, char **argv) {
               err.find("лимит попыток") != std::string::npos,
           "site's own error message", err);
 
-    // 3. Parser against real site HTML (front page has plenty of /work/ links).
+    // 3. Diagnostics screen probe ("Проверить сеть" button).
+    std::string net = ata.netCheck();
+    check(net.find("HTTP 200") != std::string::npos, "netcheck reaches the site", net);
+
+    // 4. Parser against real site HTML (front page has plenty of /work/ links).
     Http http;
     http.configure(cfg.cookiesPath(), "");
     HttpResult page = http.get("https://author.today/");

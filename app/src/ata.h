@@ -54,6 +54,9 @@ public:
     // For the "add by id" flow: fetches the work page and fills title/author.
     bool resolveWorkId(const std::string &id, Work &out, std::string &err);
 
+    // Diagnostics screen: one cheap request to the site, human readable result.
+    std::string netCheck();
+
     const std::string &lastError() const { return lastError_; }
 
 private:

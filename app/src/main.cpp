@@ -20,7 +20,7 @@
 
 namespace {
 
-enum Screen { SC_HOME, SC_LOGIN, SC_LIBRARY, SC_SETTINGS };
+enum Screen { SC_HOME, SC_LOGIN, SC_LIBRARY, SC_SETTINGS, SC_DIAG };
 
 enum Action {
     A_NONE = 0,
@@ -40,6 +40,8 @@ enum Action {
     A_ADD_BY_ID,
     A_TOGGLE_FORMAT,
     A_TOGGLE_TLS,
+    A_TO_DIAG,
+    A_NET_CHECK,
     A_LOGOUT,
     A_WORK_BASE = 1000
 };
@@ -55,6 +57,7 @@ struct AppState {
     std::vector<Work> works;
     std::string userName;
     std::string status;
+    std::string diagNet;
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -73,6 +76,7 @@ struct AppState {
 
 AppState g;
 char g_editBuffer[256];
+const char *kVersion = "1.0";
 
 const int MARGIN = 40;
 
@@ -320,9 +324,9 @@ void drawHome() {
     text(MARGIN, y, g.width - 2 * MARGIN, 60, g.status, g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
 
-    y = 300;
-    int bh = 120;
-    int gap = 22;
+    y = 280;
+    int bh = 110;
+    int gap = 18;
     int bw = g.width - 2 * MARGIN;
     button(MARGIN, y, bw, bh, "Моя библиотека", A_TO_LIBRARY, true);
     y += bh + gap;
@@ -332,9 +336,11 @@ void drawHome() {
     y += bh + gap;
     button(MARGIN, y, bw, bh, "Настройки", A_TO_SETTINGS, false);
     y += bh + gap;
+    button(MARGIN, y, bw, bh, "Диагностика", A_TO_DIAG, false);
+    y += bh + gap;
     button(MARGIN, y, bw, bh, "Выход", A_QUIT, false);
 
-    std::string hint = "Формат: " + g.cfg.format + " · " + g.cfg.books;
+    std::string hint = "версия " + std::string(kVersion) + " · формат " + g.cfg.format;
     text(MARGIN, footerTop() + 20, g.width - 2 * MARGIN, 60, hint, g.fontSmall, LGRAY,
          ALIGN_CENTER | VALIGN_MIDDLE);
 }
@@ -458,6 +464,40 @@ void drawSettings() {
     footerBack();
 }
 
+void drawDiag() {
+    header("Диагностика", std::string("v") + kVersion);
+    int y = 150;
+    int lh = 62;
+    auto row = [&](const std::string &label, const std::string &value) {
+        text(MARGIN, y, g.width - 2 * MARGIN, lh, label, g.fontSmall, DGRAY,
+             ALIGN_LEFT | VALIGN_MIDDLE);
+        text(MARGIN, y, g.width - 2 * MARGIN, lh, value, g.fontText, BLACK,
+             ALIGN_RIGHT | VALIGN_MIDDLE);
+        y += lh;
+    };
+    row("Экран", std::to_string(g.width) + " x " + std::to_string(g.height));
+    row("Шрифты", (g.fontText && g.fontTitle) ? "загружены" : "не загрузились");
+    row("Cookies сессии", g.ata.hasCookies() ? "есть" : "нет");
+    row("TLS", g.cfg.insecureTls ? "без проверки" : "проверяется");
+    row("Книг в списке", std::to_string((int)g.works.size()));
+    y += 16;
+
+    text(MARGIN, y, g.width - 2 * MARGIN, 60,
+         "Сеть: " + (g.diagNet.empty() ? std::string("не проверялась") : g.diagNet), g.fontText,
+         BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
+    y += 80;
+    text(MARGIN, y, g.width - 2 * MARGIN, 80, "Лог: " + g.cfg.debugLogPath(), g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_TOP);
+    y += 90;
+    text(MARGIN, y, g.width - 2 * MARGIN, 60, "Книги: " + g.cfg.books, g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_TOP);
+
+    int fy = footerTop();
+    int bw = (g.width - 2 * MARGIN - 20) / 2;
+    button(MARGIN, fy, bw, 100, "Проверить сеть", A_NET_CHECK, true);
+    button(MARGIN + bw + 20, fy, bw, 100, "Назад", A_BACK, false);
+}
+
 void refresh() {
     if (!g.initialized) return;
     g.hits.clear();
@@ -467,6 +507,7 @@ void refresh() {
         case SC_LOGIN: drawLogin(); break;
         case SC_LIBRARY: drawLibrary(); break;
         case SC_SETTINGS: drawSettings(); break;
+        case SC_DIAG: drawDiag(); break;
     }
     FullUpdate();
 }
@@ -515,6 +556,16 @@ void onTouch(int x, int y) {
         case A_SYNC: syncLibrary(); break;
         case A_TO_SETTINGS:
             g.screen = SC_SETTINGS;
+            refresh();
+            break;
+        case A_TO_DIAG:
+            g.screen = SC_DIAG;
+            refresh();
+            break;
+        case A_NET_CHECK:
+            showBusy("Сеть", "Проверяем author.today…");
+            g.diagNet = g.ata.netCheck();
+            appLog("netcheck: " + g.diagNet);
             refresh();
             break;
         case A_QUIT: CloseApp(); break;

@@ -570,6 +570,25 @@ bool AuthorToday::download(const Work &work, const std::string &format, std::str
     return true;
 }
 
+std::string AuthorToday::netCheck() {
+    struct timespec started, finished;
+    clock_gettime(CLOCK_MONOTONIC, &started);
+    HttpResult result = http_.get(std::string(kBase) + "/", 15);
+    clock_gettime(CLOCK_MONOTONIC, &finished);
+    long ms = (finished.tv_sec - started.tv_sec) * 1000L +
+              (finished.tv_nsec - started.tv_nsec) / 1000000L;
+    char timing[48];
+    snprintf(timing, sizeof(timing), "%.1f c", ms / 1000.0);
+    if (!result.ok()) {
+        std::string reason = result.error.empty() ? "HTTP " + std::to_string(result.status)
+                                                  : result.error;
+        log("netcheck failed: " + reason);
+        return "ошибка: " + reason;
+    }
+    log("netcheck ok: HTTP " + std::to_string(result.status) + ", " + timing);
+    return "HTTP " + std::to_string(result.status) + ", " + timing;
+}
+
 bool AuthorToday::resolveWorkId(const std::string &id, Work &out, std::string &err) {
     HttpResult page = http_.get(std::string(kBase) + "/work/" + id);
     if (!page.ok()) {
