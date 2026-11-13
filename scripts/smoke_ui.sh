@@ -63,6 +63,17 @@ else
 fi
 
 echo
+echo "== scenario: rotation to landscape =="
+LOG4="$HOME/smoke-landscape.log"
+bash "$ROOT/scripts/run_stub.sh" "$ROOT/tests/stub/scenario-landscape.txt" > "$LOG4" 2>&1
+rc=$?
+[ "$rc" -eq 0 ] && echo "PASS stub run exit code" || { echo "FAIL stub run exit code ($rc)"; failures=$((failures+1)); }
+check "$LOG4" "resized to 1680x1264" "InkView reported a rotation"
+check "$LOG4" "Диагностика" "screens still render after rotation"
+shots=$(ls -1 "$HOME/at-shots"/*.png 2>/dev/null | wc -l)
+[ "$shots" -ge 4 ] && echo "PASS landscape screenshots ($shots)" || { echo "FAIL landscape screenshots ($shots < 4)"; failures=$((failures+1)); }
+
+echo
 if [ "$failures" -eq 0 ]; then
     echo "UI SMOKE OK"
     exit 0

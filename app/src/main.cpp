@@ -312,21 +312,23 @@ void onIdTyped(char *value) {
 
 void drawHome() {
     header("Author.Today", "для PocketBook");
-    int y = 170;
+    bool compact = g.height < 1400;
 
+    int y = compact ? 140 : 170;
     std::string account = g.userName.empty() ? std::string("аккаунт не проверен")
                                              : ("аккаунт: " + g.userName);
     std::string statusLine = g.ata.hasCookies() ? ("Вход сохранён · " + account)
                                                 : std::string("Вход не выполнен");
-    text(MARGIN, y, g.width - 2 * MARGIN, 60, statusLine, g.fontSmall, DGRAY,
+    text(MARGIN, y, g.width - 2 * MARGIN, 55, statusLine, g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
-    y += 70;
-    text(MARGIN, y, g.width - 2 * MARGIN, 60, g.status, g.fontSmall, DGRAY,
+    y += compact ? 55 : 70;
+    text(MARGIN, y, g.width - 2 * MARGIN, 55, g.status, g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
 
-    y = 340;
-    int bh = 130;
-    int gap = 26;
+    // The Era can be rotated; keep the button block inside the screen either way.
+    y = compact ? 270 : 340;
+    int bh = compact ? 95 : 130;
+    int gap = compact ? 14 : 26;
     int bw = g.width - 2 * MARGIN;
     button(MARGIN, y, bw, bh, "Моя библиотека", A_TO_LIBRARY, true);
     y += bh + gap;
@@ -653,6 +655,13 @@ int handler(int type, int par1, int par2) {
             break;
 
         case EVT_SHOW:
+            refresh();
+            break;
+
+        case EVT_ORIENTATION:
+            g.width = ScreenWidth();
+            g.height = ScreenHeight();
+            appLog("orientation " + std::to_string(g.width) + "x" + std::to_string(g.height));
             refresh();
             break;
 

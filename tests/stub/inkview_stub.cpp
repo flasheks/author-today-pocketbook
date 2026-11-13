@@ -361,6 +361,16 @@ void runScenario(iv_handler h) {
             int x = 0, y = 0;
             sscanf(cmd.c_str(), "touch %d %d", &x, &y);
             h(EVT_POINTERUP, x, y);
+        } else if (cmd.compare(0, 5, "size ") == 0) {
+            int nw = 0, nh = 0;
+            sscanf(cmd.c_str(), "size %d %d", &nw, &nh);
+            if (nw > 0 && nh > 0) {
+                g_width = nw;
+                g_height = nh;
+                g_pixels.assign((size_t)nw * nh, 255);
+                fprintf(stderr, "[stub] resized to %dx%d\n", nw, nh);
+                h(EVT_ORIENTATION, 0, 0);
+            }
         } else if (cmd.compare(0, 4, "key ") == 0) {
             int k = 0;
             sscanf(cmd.c_str(), "key %d", &k);
