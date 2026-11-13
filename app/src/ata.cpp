@@ -1,6 +1,9 @@
 #include "ata.h"
 
+#include <netdb.h>
+
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 
 #include "util.h"
@@ -577,22 +580,40 @@ bool AuthorToday::download(const Work &work, const std::string &format, std::str
 }
 
 std::string AuthorToday::netCheck() {
-    struct timespec started, finished;
-    clock_gettime(CLOCK_MONOTONIC, &started);
-    HttpResult result = http_.get(std::string(kBase) + "/", 15);
-    clock_gettime(CLOCK_MONOTONIC, &finished);
-    long ms = (finished.tv_sec - started.tv_sec) * 1000L +
-              (finished.tv_nsec - started.tv_nsec) / 1000000L;
-    char timing[48];
-    snprintf(timing, sizeof(timing), "%.1f c", ms / 1000.0);
-    if (!result.ok()) {
-        std::string reason = result.error.empty() ? "HTTP " + std::to_string(result.status)
-                                                  : result.error;
-        log("netcheck failed: " + reason);
-        return "ошибка: " + reason;
+    // Stage 1: the system resolver (what the firmware daemon uses for its own apps).
+    struct timespec t0, t1;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    struct addrinfo hints;
+    memset(&hints, 0, sizeof(hints));
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    struct addrinfo *resolved = nullptr;
+    int gai = getaddrinfo("author.today", "443", &hints, &resolved);
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    long dnsMs = (t1.tv_sec - t0.tv_sec) * 1000L + (t1.tv_nsec - t0.tv_nsec) / 1000000L;
+    if (resolved) freeaddrinfo(resolved);
+
+    // Stage 2: TLS + HTTP through the same stack the app uses.
+    HttpResult result = http_.get(std::string(kBase) + "/", 30);
+
+    char buf[320];
+    if (gai != 0) {
+        snprintf(buf, sizeof(buf), "DNS нет: %s; HTTP: %s", gai_strerror(gai),
+                 result.ok() ? "ok" : (result.error.empty() ? "ошибка" : result.error.c_str()));
+        log(std::string("netcheck: ") + buf);
+        return buf;
     }
-    log("netcheck ok: HTTP " + std::to_string(result.status) + ", " + timing);
-    return "HTTP " + std::to_string(result.status) + ", " + timing;
+    if (!result.ok()) {
+        snprintf(buf, sizeof(buf), "DNS %.2f c; сбой: %s (tcp %.1f c, tls %.1f c)", dnsMs / 1000.0,
+                 result.error.empty() ? "HTTP ошибка" : result.error.c_str(), result.connectTime,
+                 result.tlsTime);
+        log(std::string("netcheck failed: ") + buf);
+        return buf;
+    }
+    snprintf(buf, sizeof(buf), "HTTP %ld, DNS %.2f c, tcp %.1f c, tls %.1f c", result.status,
+             dnsMs / 1000.0, result.connectTime, result.tlsTime);
+    log(std::string("netcheck ok: ") + buf);
+    return buf;
 }
 
 bool AuthorToday::resolveWorkId(const std::string &id, Work &out, std::string &err) {

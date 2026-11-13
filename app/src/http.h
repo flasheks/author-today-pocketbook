@@ -11,6 +11,9 @@ struct HttpResult {
     std::string contentType;
     std::string fileName;    // from Content-Disposition, if any
     long long downloaded = 0;
+    double dnsTime = -1;     // seconds, from curl (0 when we resolved via libc)
+    double connectTime = -1;
+    double tlsTime = -1;
 
     bool ok() const { return error.empty() && status >= 200 && status < 300; }
 };
@@ -35,8 +38,10 @@ public:
 
 private:
     void *curl_ = nullptr;   // CURL*, hidden to keep curl.h out of this header
+    void *resolve_ = nullptr;  // curl_slist with CURLOPT_RESOLVE entries
     std::string cookiePath_;
     std::string userAgent_;
+    std::string caFile_;
     bool insecure_ = false;
     bool initialized_ = false;
 

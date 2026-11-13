@@ -22,6 +22,7 @@ fi
 rm -rf "$WORK"
 mkdir -p "$WORK/home" "$WORK/shots"
 HOME="$WORK/home" AT_SHOTS="$WORK/shots" AT_SCENARIO="$SCENARIO" \
+AT_CA_BUNDLE="${AT_CA_BUNDLE:-}" \
 LD_LIBRARY_PATH="$STUB:$SYSROOT/usr/lib" \
     "$QEMU" -L "$SYSROOT" "$APP" > "$LOG" 2>&1
 echo "exit=$?"

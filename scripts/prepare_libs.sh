@@ -24,3 +24,16 @@ copy() {
 echo ">> portable libs -> $DEST"
 copy "$SYSROOT/usr/lib/libssl.so.1.0.0" "libssl.so.1.0.0"
 copy "$SYSROOT/usr/lib/libcrypto.so.1.0.0" "libcrypto.so.1.0.0"
+
+# Our OpenSSL has PocketBook's /ebrmain CA path compiled in; ship a Mozilla bundle.
+CA_SRC=""
+for candidate in /etc/ssl/certs/ca-certificates.crt /etc/ssl/cert.pem \
+                 "$SYSROOT/ebrmain/share/ssl/certs/ca-certificates.crt"; do
+    if [ -f "$candidate" ]; then CA_SRC="$candidate"; break; fi
+done
+if [ -n "$CA_SRC" ]; then
+    cp -f "$CA_SRC" "$DEST/ca-bundle.crt"
+    echo "  ca-bundle.crt  ($(stat -c%s "$DEST/ca-bundle.crt") bytes, from $CA_SRC)"
+else
+    echo "warning: no CA bundle found on this machine" >&2
+fi

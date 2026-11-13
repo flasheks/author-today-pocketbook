@@ -1,0 +1,6 @@
+# Diagnostics: press "Проверить сеть" and render the stage timings.
+shot 01-home
+touch 600 1030
+shot 02-diagnostics
+touch 300 1600
+shot 03-after-netcheck

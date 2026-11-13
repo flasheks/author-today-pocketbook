@@ -106,7 +106,7 @@ if (Test-Path -LiteralPath $libsSrc) {
     if (-not (Test-Path -LiteralPath $libsDst)) {
         New-Item -ItemType Directory -Path $libsDst -Force | Out-Null
     }
-    $libFiles = Get-ChildItem -LiteralPath $libsSrc -Filter "*.so*" -File
+    $libFiles = Get-ChildItem -LiteralPath $libsSrc -File
     foreach ($lib in $libFiles) {
         Copy-Item -LiteralPath $lib.FullName -Destination (Join-Path $libsDst $lib.Name) -Force
     }
