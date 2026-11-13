@@ -58,13 +58,13 @@ if ($Drive) {
 Write-Host "Device root: $root"
 
 # Refuse to create folders on a random drive (a mapped network share, an external HDD):
-# a PocketBook root always has "system" or "Books".
-$looksLikeDevice = (Test-Path -LiteralPath (Join-Path $root "system")) -or
-                   (Test-Path -LiteralPath (Join-Path $root "Books")) -or
-                   (Test-Path -LiteralPath (Join-Path $root "applications"))
+# a PocketBook root has applications + system/config with firmware settings.
+$looksLikeDevice = (Test-Path -LiteralPath (Join-Path $root "applications")) -and
+                   ((Test-Path -LiteralPath (Join-Path $root "system\config\global.cfg")) -or
+                    (Test-Path -LiteralPath (Join-Path $root "system\bin")))
 if (-not $looksLikeDevice) {
     if (-not $Force) {
-        Write-Host "This does not look like a PocketBook root (no system/Books/applications folder)."
+        Write-Host "This does not look like a PocketBook root (expected applications\ + system\config)."
         Write-Host "Nothing was changed. If you are sure, repeat with -Force."
         exit 1
     }
@@ -78,6 +78,16 @@ if (-not (Test-Path -LiteralPath $apps)) {
 }
 
 $target = Join-Path $apps "author.today.app"
+
+if ((Test-Path -LiteralPath $target) -and -not $Force) {
+    $existing = Get-Item -LiteralPath $target
+    if ($existing.Length -eq $app.Length) {
+        Write-Host "Already installed with the same size: $target"
+        Write-Host "Use -Force to overwrite anyway."
+        exit 0
+    }
+}
+
 try {
     Copy-Item -LiteralPath $app.FullName -Destination $target -Force
 } catch {
