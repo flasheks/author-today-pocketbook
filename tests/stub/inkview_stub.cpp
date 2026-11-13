@@ -467,6 +467,31 @@ void PartialUpdate(int x, int y, int w, int h) {
     (void)x; (void)y; (void)w; (void)h;
 }
 
+// Networking: the simulator is always "online", so the app never blocks on Wi-Fi.
+static iv_netinfo g_netinfo;
+
+iv_netinfo *NetInfo() {
+    memset(&g_netinfo, 0, sizeof(g_netinfo));
+    g_netinfo.connected = 1;
+    strncpy(g_netinfo.name, "stub-wifi", sizeof(g_netinfo.name) - 1);
+    strncpy(g_netinfo.device, "wlan0", sizeof(g_netinfo.device) - 1);
+    return &g_netinfo;
+}
+
+int NetConnect2(const char *name, int showHourglass) {
+    fprintf(stderr, "[stub] NetConnect2(%s, %d)\n", name ? name : "(default)", showHourglass);
+    return NET_OK;
+}
+
+int NetConnectSilent(const char *name) {
+    fprintf(stderr, "[stub] NetConnectSilent(%s)\n", name ? name : "(default)");
+    return NET_OK;
+}
+
+bool IsFlightModeEnabled() { return false; }
+
+void OpenNetworkInfo() { fprintf(stderr, "[stub] OpenNetworkInfo()\n"); }
+
 void InkViewMain(iv_handler h) { runScenario(h); }
 
 void OpenKeyboard(const char *title, char *buffer, int maxlen, int flags,

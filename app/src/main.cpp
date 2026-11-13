@@ -156,6 +156,43 @@ void footerBack() {
 
 // ---------------------------------------------------------------- busy views
 
+// The reader turns Wi-Fi off for power saving, so every network action brings it
+// up first. interactive=true shows the system connection UI when needed.
+bool ensureNetwork(bool interactive) {
+    iv_netinfo *info = NetInfo();
+    if (info && info->connected) return true;
+
+    if (IsFlightModeEnabled()) {
+        appLog("network: flight mode is on");
+        if (interactive) {
+            Message(ICON_WARNING, "Wi-Fi",
+                    "Включён режим полёта. Отключите его в настройках ридера и повторите.", 6000);
+        }
+        return false;
+    }
+
+    appLog("network: connecting");
+    if (interactive) {
+        NetConnect2(nullptr, 1);  // system hourglass while connecting
+    } else {
+        NetConnectSilent(nullptr);
+    }
+
+    info = NetInfo();
+    if (info && info->connected) {
+        appLog(std::string("network: connected to ") + info->name);
+        return true;
+    }
+
+    if (interactive) {
+        // No saved network or the user cancelled: let the system ask.
+        OpenNetworkInfo();
+        Message(ICON_INFORMATION, "Wi-Fi",
+                "Включите Wi-Fi и выберите сеть в системном окне, затем повторите действие.", 6000);
+    }
+    return false;
+}
+
 void showBusy(const std::string &title, const std::string &subtitle) {
     ClearScreen();
     text(0, g.height / 3, g.width, 100, title, g.fontBig, BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
@@ -185,6 +222,10 @@ void updateProgress(int percent) {
 void downloadWork(size_t index) {
     if (index >= g.works.size()) return;
     Work work = g.works[index];
+    if (!ensureNetwork(true)) {
+        refresh();
+        return;
+    }
     appLog("download start #" + work.id + " (" + g.cfg.format + ")");
     showBusy("Скачивание", work.title);
     ProgressFn progress = [](long long done, long long total) {
@@ -218,6 +259,10 @@ void syncLibrary() {
         Message(ICON_WARNING, "Вход", "Сначала войдите в аккаунт author.today", 5000);
         return;
     }
+    if (!ensureNetwork(true)) {
+        refresh();
+        return;
+    }
     showBusy("Библиотека", "Загружаем список с сайта…");
     std::vector<Work> works;
     std::string err;
@@ -240,6 +285,10 @@ void syncLibrary() {
 void doLogin() {
     if (g.loginField.empty()) {
         Message(ICON_WARNING, "Вход", "Введите логин (e-mail)", 4000);
+        return;
+    }
+    if (!ensureNetwork(true)) {
+        refresh();
         return;
     }
     showBusy("Вход", "Проверяем аккаунт…");
@@ -268,6 +317,10 @@ void addById(const std::string &rawId) {
     }
     if (id.empty()) {
         Message(ICON_WARNING, "По номеру", "Нужен номер произведения (цифры из ссылки /work/…)", 6000);
+        return;
+    }
+    if (!ensureNetwork(true)) {
+        refresh();
         return;
     }
     showBusy("Поиск", "Запрашиваем произведение " + id + "…");
@@ -559,10 +612,16 @@ void onTouch(int x, int y) {
     }
 
     switch (action) {
-        case A_TO_LOGIN:
+        case A_TO_LOGIN: {
+            // Bring Wi-Fi up while the user types, so "Войти" does not have to wait
+            // for the connection dialog. Silent: no dialogs unless it really fails.
+            bool online = ensureNetwork(false);
+            g.status = online ? std::string("Wi-Fi подключён")
+                              : std::string("Wi-Fi выключен — включится при входе");
             g.screen = SC_LOGIN;
             refresh();
             break;
+        }
         case A_TO_LIBRARY: goLibrary(); break;
         case A_SYNC: syncLibrary(); break;
         case A_TO_SETTINGS:
@@ -574,6 +633,11 @@ void onTouch(int x, int y) {
             refresh();
             break;
         case A_NET_CHECK:
+            if (!ensureNetwork(true)) {
+                g.diagNet = "Wi-Fi не подключён";
+                refresh();
+                break;
+            }
             showBusy("Сеть", "Проверяем author.today…");
             g.diagNet = g.ata.netCheck();
             appLog("netcheck: " + g.diagNet);
@@ -658,6 +722,14 @@ int handler(int type, int par1, int par2) {
                 g.status = "Нажмите «Моя библиотека», чтобы загрузить список";
             }
             refresh();
+            break;
+
+        case EVT_NET_CONNECTED:
+            appLog("network: connected event");
+            break;
+
+        case EVT_NET_DISCONNECTED:
+            appLog("network: disconnected event");
             break;
 
         case EVT_SHOW:
