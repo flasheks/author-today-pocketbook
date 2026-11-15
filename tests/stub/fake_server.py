@@ -18,6 +18,7 @@ Usage: python3 tests/stub/fake_server.py --port 8099
 
 import argparse
 import json
+import os
 import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -45,10 +46,11 @@ LOGIN_PAGE = """<!DOCTYPE html><html><head><title>Вход</title></head><body>
 # mobile "Моя библиотека" shelf. Note there are no /work/ links here - the id is on
 # data-work-id, the title/author are plain divs, and the menu logs out with JS.
 # This is exactly the layout the app has to understand on the device.
-LIBRARY_PAGE = """<!DOCTYPE html><html><head><title>Моя библиотека / Иван Читатель</title></head><body>
+LIBRARY_TEMPLATE = """<!DOCTYPE html><html><head><title>Моя библиотека / Иван Читатель</title></head><body>
+<input name="__RequestVerificationToken" type="hidden" value="fake-csrf-42" />
 <div class="works shelf fixed-size-workcards">
   <div class="workcard no-status" data-work-id="2001"
-       data-work='{"id":2001,"state":"reading","isLiked":false,"marks":[],"format":"EBook"}'>
+       data-work='{"id":2001,"state":"@@STATE@@","isLiked":false,"marks":[],"format":"EBook"}'>
     <div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">
       <img src="cover-2001.jpg" alt="" class="cover-image ebook-cover-image" />
     </div></div></div>
@@ -56,7 +58,7 @@ LIBRARY_PAGE = """<!DOCTYPE html><html><head><title>Моя библиотека 
     <div class="workcard-authors">Андрей Еслер, Сириус Дрейк</div>
   </div>
   <div class="workcard no-status" data-work-id="2002"
-       data-work='{"id":2002,"state":"reading","isLiked":false,"marks":[],"format":"EBook"}'>
+       data-work='{"id":2002,"state":"@@STATE@@","isLiked":false,"marks":[],"format":"EBook"}'>
     <div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">
       <img src="cover-2002.jpg" alt="" class="cover-image ebook-cover-image" />
     </div></div></div>
@@ -66,6 +68,18 @@ LIBRARY_PAGE = """<!DOCTYPE html><html><head><title>Моя библиотека 
 </div>
 <div class="menu"><a href="#" onclick="app.logOff();">Выйти</a></div>
 </body></html>"""
+
+
+# Library states the fake site knows about; work/updateLibrary changes them.
+STATES = {"2001": "reading", "2002": "reading"}
+
+
+def library_page() -> str:
+    """Library HTML with the current states filled in."""
+    page = LIBRARY_TEMPLATE
+    for work_id in ("2001", "2002"):
+        page = page.replace("@@STATE@@", STATES.get(work_id, "reading"), 1)
+    return page.replace("@@STATE@@", "reading")
 
 
 # ---- online reader -----------------------------------------------------------
@@ -107,16 +121,22 @@ WORK_PAGE = """<!DOCTYPE html><html><head><title>Только онлайн</titl
 
 def reader_page(work_id, title, author):
     chapters = json.dumps(READER_CHAPTERS, ensure_ascii=True)
+    # The "last read" position the site serves: another device can point further,
+    # which is what the app must offer to jump to (see READER-START-* env vars).
+    start_index = int(os.environ.get("FAKE_START_CHAPTER", "0"))
+    if start_index < 0 or start_index >= len(READER_CHAPTERS):
+        start_index = 0
+    start_progress = float(os.environ.get("FAKE_START_PROGRESS", "42.5"))
     return (
         "<!DOCTYPE html><html><head><title>%s</title></head><body>\n"
         "<script>app.setOptions({ isAuthenticated: true, emailConfirmed: true, "
         'rootUrl: "/", userId: %d, prodEnv: true, isApp: true, webApiUrl: "/api/" });</script>\n'
         "<script>var readerOptions = { workId: %s, workTitle: %s, workForm: \"Novel\", "
         "authorName: %s, protection: true, chapterId: %d, chapters: %s, "
-        'chapterProgress: 42.5, nextSeriesWorkId: "0", sessionId: "%s" };</script>\n'
+        'chapterProgress: %s, nextSeriesWorkId: "0", sessionId: "%s" };</script>\n'
         "</body></html>\n"
     ) % (title, READER_USER_ID, work_id, json.dumps(title), json.dumps(author),
-         READER_CHAPTERS[0]["id"], chapters, READER_SESSION_ID)
+         READER_CHAPTERS[start_index]["id"], chapters, start_progress, READER_SESSION_ID)
 
 
 def xor_chapter(text):
@@ -156,7 +176,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 self._send(200, LOGIN_PAGE)
             else:
-                self._send(200, LIBRARY_PAGE)
+                self._send(200, library_page())
         elif path == "/work/download":
             if not self._authorised():
                 # The real site answers with a page instead of a file for anonymous users.
@@ -220,6 +240,27 @@ class Handler(BaseHTTPRequestHandler):
             # The site's stats service: the app reports where the reader stopped.
             self._send(200, json.dumps({"isSuccessful": True, "isWarning": False,
                                         "messages": [], "data": None}),
+                       "application/json; charset=utf-8")
+        elif path == "/work/updateLibrary":
+            # The site's AJAX endpoint that changes the work's library state.
+            token = self.headers.get("RequestVerificationToken") or ""
+            try:
+                payload = json.loads(body or "{}")
+            except json.JSONDecodeError:
+                payload = {}
+            state = payload.get("state", "")
+            ids = payload.get("ids") or []
+            if not self._authorised() or not token:
+                self._send(200, json.dumps({"isSuccessful": False, "isWarning": False,
+                                            "messages": ["Требуется вход"], "data": None}),
+                           "application/json; charset=utf-8")
+                return
+            for work_id in ids:
+                STATES[str(work_id)] = state
+                sys.stderr.write("STATE %s=%s\n" % (work_id, state))
+            sys.stderr.flush()
+            self._send(200, json.dumps({"isSuccessful": True, "isWarning": False,
+                                        "messages": None, "data": None}),
                        "application/json; charset=utf-8")
         elif path == "/account/login":
             login = (form.get("Login") or [""])[0]

@@ -355,6 +355,20 @@ int main() {
     check(!stored, "empty answer rejected");
     check(err.find("пустой") != std::string::npos, "empty answer message", err);
 
+    // ---- library state parsing (work/updateLibrary round-trip) --------------
+    const std::string stateHtml =
+        "<div class=\"workcard\" data-work-id=\"777\" "
+        "data-work='{\"id\":777,\"state\":\"reading\",\"isLiked\":false,\"marks\":[]}'></div>"
+        "<div class=\"workcard\" data-work-id=\"778\" "
+        "data-work='{\"id\":778,\"state\":\"finished\",\"isLiked\":false,\"marks\":[]}'></div>";
+    std::string state;
+    check(AuthorToday::parseLibraryState(stateHtml, "777", state) && state == "reading",
+          "library state parsed", state);
+    state.clear();
+    check(AuthorToday::parseLibraryState(stateHtml, "778", state) && state == "finished",
+          "other work state parsed", state);
+    check(!AuthorToday::parseLibraryState(stateHtml, "999", state), "unknown work has no state");
+
     // ---- download marks survive a restart (cached list, no network) ----------
     util::writeFile(cfg.libraryCachePath(), "555\tКнига первая\tАвтор\n556\tКнига вторая\tАвтор\n");
     util::writeFile(cfg.books + "/at-b555.fb2", "<FictionBook/>");

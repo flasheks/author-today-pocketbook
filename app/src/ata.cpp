@@ -794,6 +794,65 @@ bool AuthorToday::resolveWorkId(const std::string &id, Work &out, std::string &e
     return true;
 }
 
+bool AuthorToday::parseLibraryState(const std::string &html, const std::string &workId,
+                                    std::string &state) {
+    if (workId.empty()) return false;
+    size_t at = html.find("data-work-id=\"" + workId + "\"");
+    if (at == std::string::npos) at = html.find("\"id\":" + workId);
+    if (at == std::string::npos) return false;
+    size_t end = at + 800;
+    if (end > html.size()) end = html.size();
+    std::string window = html.substr(at, end - at);
+    size_t pos = window.find("\"state\":\"");
+    if (pos == std::string::npos) return false;
+    pos += 9;  // strlen("\"state\":\"")
+    size_t close = window.find('"', pos);
+    if (close == std::string::npos) return false;
+    state = window.substr(pos, close - pos);
+    return !state.empty();
+}
+
+bool AuthorToday::updateLibraryState(const std::string &workId, const std::string &state,
+                                     std::string &err) {
+    if (workId.empty() || state.empty()) {
+        err = "пустой запрос статуса";
+        return false;
+    }
+    // The endpoint is the site's own AJAX call: it needs a fresh antiforgery token
+    // from any authenticated page.
+    HttpResult page = http_.get(std::string(kBase) + "/home/library");
+    if (!page.ok()) {
+        err = page.error.empty() ? ("HTTP " + std::to_string(page.status)) : page.error;
+        log("state: library page: " + err);
+        return false;
+    }
+    std::string token;
+    inputValue(page.body, "__RequestVerificationToken", token);
+
+    bool numeric = true;
+    for (size_t i = 0; i < workId.size(); i++) {
+        if (workId[i] < '0' || workId[i] > '9') numeric = false;
+    }
+    std::string json = "{\"ids\":[" + (numeric ? workId : ("\"" + workId + "\"")) +
+                       "],\"state\":\"" + state + "\"}";
+    HttpResult response = http_.postJson(std::string(kBase) + "/work/updateLibrary", json,
+                                         std::string(kBase) + "/work/" + workId, token);
+    if (!response.ok()) {
+        err = response.error.empty() ? ("HTTP " + std::to_string(response.status)) : response.error;
+        log("state: POST failed: " + err);
+        return false;
+    }
+    bool success = false;
+    if (!jsonBoolField(response.body, "isSuccessful", success) || !success) {
+        std::string message = jsonFirstMessage(response.body);
+        err = message.empty() ? "Сайт не подтвердил смену статуса" : message;
+        log("state: rejected: " + err);
+        return false;
+    }
+    log("state: " + workId + " -> " + state);
+    return true;
+}
+
 // ------------------------------------------------------------- online reading
 
 bool AuthorToday::fetchReaderBook(const std::string &workId, ReaderBook &book, std::string &err) {

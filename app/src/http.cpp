@@ -370,6 +370,68 @@ HttpResult Http::post(const std::string &url, const std::string &formBody, int t
     return result;
 }
 
+// JSON POST with extra headers: author.today fat-client endpoints
+// (e.g. work/updateLibrary) expect Content-Type: application/json plus a
+// RequestVerificationToken header taken from the page.
+HttpResult Http::postJson(const std::string &url, const std::string &json,
+                          const std::string &referer, const std::string &token,
+                          int timeoutSec) {
+    HttpResult result;
+    if (!curl_) {
+        result.error = "curl init failed";
+        return result;
+    }
+    CURL *c = static_cast<CURL *>(curl_);
+    char errbuf[CURL_ERROR_SIZE];
+    errbuf[0] = 0;
+    applyCommon(url);
+    curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
+    curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeoutSec);
+    curl_easy_setopt(c, CURLOPT_POST, 1L);
+    curl_easy_setopt(c, CURLOPT_POSTFIELDS, json.c_str());
+    curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, (long)json.size());
+    curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, writeToString);
+    curl_easy_setopt(c, CURLOPT_WRITEDATA, &result.body);
+    HeaderSink sink = {&result};
+    curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, readHeader);
+    curl_easy_setopt(c, CURLOPT_HEADERDATA, &sink);
+
+    struct curl_slist *headers = nullptr;
+    headers = curl_slist_append(headers, "Content-Type: application/json; charset=utf-8");
+    headers = curl_slist_append(headers, "X-Requested-With: XMLHttpRequest");
+    headers = curl_slist_append(headers, "Accept: application/json, text/javascript, */*; q=0.01");
+    std::string tokenHeader;
+    if (!token.empty()) {
+        tokenHeader = "RequestVerificationToken: " + token;
+        headers = curl_slist_append(headers, tokenHeader.c_str());
+    }
+    curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
+    if (!referer.empty()) curl_easy_setopt(c, CURLOPT_REFERER, referer.c_str());
+
+    CURLcode rc = curl_easy_perform(c);
+    if (shouldRetryWithCaFile((int)rc)) {
+        useCaFile_ = true;
+        result.body.clear();
+        curl_easy_setopt(c, CURLOPT_CAINFO, caFile_.c_str());
+        rc = curl_easy_perform(c);
+        if (rc != CURLE_OK) {
+            useCaFile_ = false;
+            caFileProvenBroken_ = true;
+        }
+    }
+    curl_slist_free_all(headers);
+    rememberEffectiveUrl(c, result);
+    if (rc != CURLE_OK) {
+        result.error = errbuf[0] ? std::string(errbuf) : friendlyCurlError(rc);
+        long status = 0;
+        curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+        result.status = status;
+        return result;
+    }
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &result.status);
+    return result;
+}
+
 HttpResult Http::download(const std::string &url, const std::string &destPath,
                           const ProgressFn &progress, int timeoutSec) {
     HttpResult result;

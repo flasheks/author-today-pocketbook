@@ -43,6 +43,7 @@ std::string Config::libraryHtmlPath() const { return file("library.html"); }
 std::string Config::downloadedPath() const { return file("downloaded.tsv"); }
 std::string Config::debugLogPath() const { return file("debug.log"); }
 std::string Config::readingPath() const { return file("reading.tsv"); }
+std::string Config::statusAskedPath() const { return file("status-asked.tsv"); }
 std::string Config::chaptersDir() const { return home + "/chapters"; }
 std::string Config::chapterPath(const std::string &workId, const std::string &chapterId) const {
     return chaptersDir() + "/" + workId + "-" + chapterId + ".txt";

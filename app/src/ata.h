@@ -82,6 +82,14 @@ public:
     // For the "add by id" flow: fetches the work page and fills title/author.
     bool resolveWorkId(const std::string &id, Work &out, std::string &err);
 
+    // Reading status in the user's library ("reading", "finished", "None", ...).
+    // POST work/updateLibrary with the page's antiforgery token, like the site's AJAX.
+    bool updateLibraryState(const std::string &workId, const std::string &state,
+                            std::string &err);
+    // Reads data-work="{...,"state":"..."}" (or "id":N) from a library page.
+    static bool parseLibraryState(const std::string &html, const std::string &workId,
+                                  std::string &state);
+
     // Diagnostics screen: one cheap request to the site, human readable result.
     std::string netCheck();
 

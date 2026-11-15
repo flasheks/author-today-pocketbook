@@ -1,0 +1,7 @@
+# Second run (same app state): the site now says another device read chapter 3,
+# 50%. The app must offer to jump there (the stub answers "Перейти").
+shot 06-home
+touch 600 400
+shot 07-library
+touch 600 370
+shot 08-reader-after-jump

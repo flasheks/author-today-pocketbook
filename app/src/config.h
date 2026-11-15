@@ -27,4 +27,6 @@ struct Config {
     std::string readingPath() const;
     std::string chaptersDir() const;
     std::string chapterPath(const std::string &workId, const std::string &chapterId) const;
+    // Works we already offered the "mark as read" dialog for.
+    std::string statusAskedPath() const;
 };

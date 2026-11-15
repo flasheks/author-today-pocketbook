@@ -371,6 +371,13 @@ void runScenario(iv_handler h) {
                 fprintf(stderr, "[stub] resized to %dx%d\n", nw, nh);
                 h(EVT_ORIENTATION, 0, 0);
             }
+        } else if (cmd.compare(0, 7, "repeat ") == 0) {
+            int count = 0, x = 0, y = 0;
+            char action[32] = {0};
+            sscanf(cmd.c_str(), "repeat %d %31s %d %d", &count, action, &x, &y);
+            if (strcmp(action, "touch") == 0) {
+                for (int i = 0; i < count; i++) h(EVT_POINTERUP, x, y);
+            }
         } else if (cmd.compare(0, 6, "event ") == 0) {
             int t = 0;
             sscanf(cmd.c_str(), "event %d", &t);

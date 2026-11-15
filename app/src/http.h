@@ -40,6 +40,10 @@ public:
 
     HttpResult get(const std::string &url, int timeoutSec = 40);
     HttpResult post(const std::string &url, const std::string &formBody, int timeoutSec = 40);
+    // JSON POST with RequestVerificationToken/Referer headers (site's AJAX endpoints).
+    HttpResult postJson(const std::string &url, const std::string &json,
+                        const std::string &referer = "", const std::string &token = "",
+                        int timeoutSec = 40);
     HttpResult download(const std::string &url, const std::string &destPath,
                         const ProgressFn &progress, int timeoutSec = 600);
 

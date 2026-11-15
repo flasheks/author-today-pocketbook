@@ -594,26 +594,112 @@ void openReader(const Work &work) {
     g.tocPage = 0;
 
     // The site remembers the exact place (chapterId + chapterProgress); our own
-    // reading.tsv is even more precise and wins when it has a real record.
-    size_t chapter = g.rBook.startIndex();
-    double percent = g.rBook.startProgress;
+    // reading.tsv is even more precise and wins when it has a real record — unless
+    // the site points further, i.e. the book was read on another device.
+    size_t serverChapter = g.rBook.startIndex();
+    double serverPercent = g.rBook.startProgress;
+    bool serverHasPosition =
+        !g.rBook.startChapterId.empty() && (serverPercent > 1.0 || serverChapter > 0);
+
+    size_t chapter = serverChapter;
+    double percent = serverPercent;
     int pageHint = -1;
     int pageHintTotal = -1;
+
     SavedPosition saved;
     if (loadReadingPosition(work.id, saved)) {
+        bool localValid = false;
+        size_t localChapter = 0;
         for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
             if (g.rBook.chapters[i].id == saved.chapterId) {
-                chapter = i;
-                percent = saved.percent >= 0 ? saved.percent : 0;
-                pageHint = saved.page;
-                pageHintTotal = saved.totalPages;
+                localChapter = i;
+                localValid = true;
                 break;
+            }
+        }
+        if (localValid) {
+            double localPercent = saved.percent >= 0
+                                      ? saved.percent
+                                      : (saved.totalPages > 0
+                                             ? 100.0 * saved.page / saved.totalPages
+                                             : 0.0);
+            chapter = localChapter;
+            percent = localPercent;
+            pageHint = saved.page;
+            pageHintTotal = saved.totalPages;
+
+            // Offer the server position only when it is ahead of what we have here.
+            bool serverAhead =
+                serverHasPosition &&
+                (serverChapter > localChapter ||
+                 (serverChapter == localChapter && serverPercent > localPercent + 5.0));
+            if (serverAhead) {
+                char question[256];
+                snprintf(question, sizeof(question),
+                         "Вы читали на другом устройстве: глава %d, %.0f%%.\n"
+                         "Перейти на это место?",
+                         (int)serverChapter + 1, serverPercent);
+                int choice = DialogSynchro(ICON_QUESTION, "Продолжить чтение", question,
+                                           "Перейти", "Остаться", nullptr);
+                if (choice == 1) {
+                    chapter = serverChapter;
+                    percent = serverPercent;
+                    pageHint = -1;
+                    pageHintTotal = -1;
+                    appLog("reader: jumped to the position from another device");
+                }
             }
         }
     }
     if (!loadReaderChapter(chapter, percent, pageHint, pageHintTotal)) return;
     g.screen = SC_READER;
     refresh();
+}
+
+// ---------------------------------------------------------------- reading status
+
+bool statusWasAsked(const std::string &workId) {
+    std::string data;
+    if (!util::readFile(g.cfg.statusAskedPath(), data)) return false;
+    std::vector<std::string> lines = util::splitLines(data);
+    for (size_t i = 0; i < lines.size(); i++) {
+        if (util::trim(lines[i]) == workId) return true;
+    }
+    return false;
+}
+
+void markStatusAsked(const std::string &workId) {
+    FILE *f = fopen(g.cfg.statusAskedPath().c_str(), "a");
+    if (!f) return;
+    fprintf(f, "%s\n", workId.c_str());
+    fclose(f);
+}
+
+// At the end of the last chapter: offer to mark the work as read on the site.
+void offerMarkFinished() {
+    const std::string workId = g.rBook.workId;
+    const char *lastChapter = "Это последняя глава книги";
+    if (workId.empty() || statusWasAsked(workId)) {
+        Message(ICON_INFORMATION, "Чтение", lastChapter, 4000);
+        return;
+    }
+    int choice = DialogSynchro(ICON_QUESTION, "Книга дочитана",
+                               "Поставить на author.today статус «Прочитано»?", "Прочитано",
+                               "Позже", nullptr);
+    markStatusAsked(workId);
+    if (choice != 1) {
+        Message(ICON_INFORMATION, "Чтение", lastChapter, 4000);
+        return;
+    }
+    if (!ensureNetwork(true)) return;
+    std::string err;
+    if (!g.ata.updateLibraryState(workId, "finished", err)) {
+        appLog("status update failed: " + err);
+        Message(ICON_ERROR, "Статус", err.c_str(), 9000);
+        return;
+    }
+    appLog("status: marked finished");
+    Message(ICON_INFORMATION, "Статус", "Книга отмечена как «Прочитано»", 4000);
 }
 
 void readerNextPage() {
@@ -632,7 +718,7 @@ void readerNextPage() {
         }
         return;
     }
-    Message(ICON_INFORMATION, "Чтение", "Это последняя глава книги", 4000);
+    offerMarkFinished();
 }
 
 void readerPrevPage() {
