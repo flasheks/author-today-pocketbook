@@ -29,6 +29,9 @@ void Config::init(const std::string &flashDir) {
         util::makeDirs(books);
     }
 
+    // Cached chapters live here; create it up front so a cache write never fails.
+    util::makeDirs(chaptersDir());
+
     if (format != "fb2" && format != "epub") format = "fb2";
 }
 

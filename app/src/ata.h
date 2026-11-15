@@ -72,6 +72,8 @@ public:
     bool fetchReaderBook(const std::string &workId, ReaderBook &book, std::string &err);
     bool fetchReaderChapter(const ReaderBook &book, const std::string &chapterId,
                             std::string &text, std::string &err);
+    // True when the chapter is already on disk, so opening it needs no network.
+    bool hasCachedChapter(const ReaderBook &book, const std::string &chapterId) const;
     // Reports the position to the site's stats service (POST /st/v1/reader/update-progress)
     // so the browser continues from the same place. Best effort, no UI.
     bool reportReadingProgress(const ReaderBook &book, const std::string &chapterId,

@@ -527,6 +527,16 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
                        int pageHintTotal = -1) {
     if (index >= g.rBook.chapters.size()) return false;
     const std::string title = g.rBook.chapters[index].title;
+
+    // The reader turns Wi-Fi off when it is idle, so a chapter that is not cached
+    // yet needs the connection back before the request (cached ones do not).
+    if (!g.ata.hasCachedChapter(g.rBook, g.rBook.chapters[index].id)) {
+        if (!ensureNetwork(true)) {
+            refresh();
+            return false;
+        }
+    }
+
     showBusy("Глава", title.empty() ? ("№" + std::to_string(index + 1)) : title);
     std::string text;
     std::string err;
@@ -545,6 +555,19 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
         g.rPage = (size_t)pageHint;
     }
     saveReadingPosition();
+
+    // Warm the next chapter while the connection is still up: the reader puts Wi-Fi
+    // to sleep after a while, and then "next chapter" is instant and offline.
+    if (index + 1 < g.rBook.chapters.size() &&
+        !g.ata.hasCachedChapter(g.rBook, g.rBook.chapters[index + 1].id)) {
+        std::string nextText;
+        std::string nextErr;
+        if (g.ata.fetchReaderChapter(g.rBook, g.rBook.chapters[index + 1].id, nextText, nextErr)) {
+            appLog("prefetched chapter " + g.rBook.chapters[index + 1].id);
+        } else {
+            appLog("prefetch failed: " + nextErr);
+        }
+    }
     return true;
 }
 

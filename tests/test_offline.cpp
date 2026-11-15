@@ -308,6 +308,17 @@ int main() {
     AuthorToday ata;
     ata.setup(cfg);
 
+    // ---- chapter cache: opening a cached chapter must not need the network ----
+    ReaderBook book;
+    book.workId = "2002";
+    book.userId = "4242";
+    check(!ata.hasCachedChapter(book, "3001"), "chapter not cached yet");
+    util::writeFile(cfg.chapterPath(book.workId, "3001"), "Текст главы");
+    check(ata.hasCachedChapter(book, "3001"), "chapter cache detected");
+    check(!ata.hasCachedChapter(book, "3002"), "other chapter still not cached");
+    util::writeFile(cfg.chapterPath(book.workId, "3003"), "");
+    check(!ata.hasCachedChapter(book, "3003"), "empty cache file is not a cache hit");
+
     std::string temp = cfg.home + "/download.tmp";
     std::string saved, err;
 

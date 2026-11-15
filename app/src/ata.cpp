@@ -821,6 +821,11 @@ bool AuthorToday::fetchReaderBook(const std::string &workId, ReaderBook &book, s
     return true;
 }
 
+bool AuthorToday::hasCachedChapter(const ReaderBook &book, const std::string &chapterId) const {
+    std::string text;
+    return util::readFile(cfg_.chapterPath(book.workId, chapterId), text) && !text.empty();
+}
+
 bool AuthorToday::fetchReaderChapter(const ReaderBook &book, const std::string &chapterId,
                                      std::string &text, std::string &err) {
     text.clear();
