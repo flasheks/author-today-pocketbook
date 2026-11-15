@@ -79,6 +79,10 @@ check "$APP_LOG" "SetPanelType(10)" "framebuffer offset is disabled for our canv
 check "$LOG" "bar_y=1610" "chapter strip is laid out at the bottom"
 check "$APP_LOG" "text 40,1616" "chapter strip is drawn at the bottom"
 check "$APP_LOG" "Вторая глава локального двойника" "the other chapter is drawn after the tap"
+check "$APP_LOG" "Настройки шрифта" "reader menu has the font settings item"
+check "$LOG" "font size: 42 pt" "font stepper works from the reader"
+check "$LOG" "pinch: font 63 pt" "two-finger pinch changes the font"
+check "$APP_LOG" "pinch 400,800 900,800" "the stub delivered a two-finger gesture"
 # Leave the reader and open the book again: the exact page must come back.
 RESTORED=$(grep -ac 'стр. 3/3' "$APP_LOG" || true)
 [ "${RESTORED:-0}" -ge 2 ] && echo "PASS exact page restored after reopening ($RESTORED renders)" \

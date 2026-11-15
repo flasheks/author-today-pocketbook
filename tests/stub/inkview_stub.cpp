@@ -17,6 +17,9 @@
 #include <string>
 #include <vector>
 
+// Two-finger touch panel state for the pinch test.
+static iv_mtinfo g_touch[2];
+
 namespace {
 
 int g_width = 1264;
@@ -378,6 +381,27 @@ void runScenario(iv_handler h) {
             if (strcmp(action, "touch") == 0) {
                 for (int i = 0; i < count; i++) h(EVT_POINTERUP, x, y);
             }
+        } else if (cmd.compare(0, 6, "pinch ") == 0) {
+            int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+            double factor = 1.5;
+            sscanf(cmd.c_str(), "pinch %d %d %d %d %lf", &x1, &y1, &x2, &y2, &factor);
+            fprintf(stderr, "[stub] pinch %d,%d %d,%d x%.2f\n", x1, y1, x2, y2, factor);
+            g_touch[0] = iv_mtinfo{true, x1, y1, 100, (input_dev_e)1, 0};
+            g_touch[1] = iv_mtinfo{true, x2, y2, 100, (input_dev_e)1, 0};
+            int cx = (x1 + x2) / 2;
+            int cy = (y1 + y2) / 2;
+            h(EVT_POINTERDOWN, cx, cy);
+            for (int step = 1; step <= 3; step++) {
+                double k = 1.0 + (factor - 1.0) * step / 3.0;
+                g_touch[0].x = cx + (int)((x1 - cx) * k);
+                g_touch[0].y = cy + (int)((y1 - cy) * k);
+                g_touch[1].x = cx + (int)((x2 - cx) * k);
+                g_touch[1].y = cy + (int)((y2 - cy) * k);
+                h(EVT_POINTERMOVE, cx, cy);
+            }
+            g_touch[0].active = false;
+            g_touch[1].active = false;
+            h(EVT_POINTERUP, cx, cy);
         } else if (cmd.compare(0, 6, "swipe ") == 0) {
             int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
             sscanf(cmd.c_str(), "swipe %d %d %d %d", &x1, &y1, &x2, &y2);
@@ -605,6 +629,11 @@ int GetPanelType() { return 0; }
 void SetPanelType(int type) { fprintf(stderr, "[stub] SetPanelType(%d)\n", type); }
 int PanelHeight() { return 0; }
 int PanelHeightFBOffset() { return 0; }
+
+iv_mtinfo *GetTouchInfoI(unsigned int index) {
+    if (index > 1) return nullptr;
+    return &g_touch[index];
+}
 
 void OpenControlPanel(control_panel *ctx) {
     (void)ctx;

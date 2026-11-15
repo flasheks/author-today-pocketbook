@@ -21,8 +21,12 @@ shot 04-home
 touch 600 870
 shot 05-settings
 
+# reader font: "−" and "+" steppers of the first row
+touch 1154 286
+shot 05a-settings-font
+
 # toggle "непроверенный сертификат"
-touch 600 500
+touch 600 850
 shot 06-settings-tls
 
 touch 1100 1600

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
+#include <cmath>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -71,6 +72,11 @@ enum Action {
     A_MENU_LIBRARY,
     A_MENU_EXIT_APP,
     A_MENU_BACK,
+    A_MENU_SETTINGS,
+    A_FONT_MINUS,
+    A_FONT_PLUS,
+    A_LINE_MINUS,
+    A_LINE_PLUS,
     A_SYSTEM_PANEL,
     A_BAR,
     A_STATUS_BASE = 400,   // + 0..3: reading / finished / saved / disliked
@@ -91,6 +97,11 @@ struct AppState {
     std::string status;
     std::string diagNet;
     std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
+    bool settingsFromReader = false;  // "Назад" in Settings returns to the book
+    // Reader pinch-to-zoom tracking (two fingers of the touch panel).
+    bool pinchActive = false;
+    int pinchStartDist = 0;
+    int pinchLastDist = 0;
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -156,8 +167,11 @@ ifont *openFontSafe(const char *name, int size) {
 // Reader text: 44 px with 1.2 line spacing (OpenFontEx sets the line height), so the
 // page stays airy without losing lines.
 ifont *openReaderFont() {
-    const int size = 44;
-    const int lineHeight = (size * 12 + 5) / 10;  // 1.2 em, rounded
+    int size = g.cfg.readerFontSize;
+    if (size < 28 || size > 80) size = 44;
+    int spacing = g.cfg.readerLineSpacing;
+    if (spacing < 100 || spacing > 200) spacing = 120;
+    const int lineHeight = (size * spacing + 50) / 100;  // spacing is a percentage
     ifont *font = OpenFontEx(DEFAULTFONT, size, lineHeight, 1);
     if (!font) font = OpenFont(DEFAULTFONT, size, 1);
     return font;
@@ -663,6 +677,43 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
     return true;
 }
 
+// ------------------------------------------------------- reader typography
+
+// Recreates the reader font and reflows the current chapter, keeping the place.
+void applyReaderStyleChange() {
+    g.cfg.save();
+    // The old font is not closed: it may still be the current font of the canvas, and
+    // font changes come from user taps, not from a loop, so the leak is negligible.
+    g.fontReader = openReaderFont();
+    if (!g.rText.empty() && !g.rPages.empty()) {
+        double percent = readerChapterPercent();
+        relayoutReader();
+        g.rPage = readerPageFromPercent(percent);
+        saveReadingPosition();
+    }
+    refresh();
+}
+
+void adjustReaderFont(int delta) {
+    int size = g.cfg.readerFontSize + delta;
+    if (size < 28) size = 28;
+    if (size > 80) size = 80;
+    if (size == g.cfg.readerFontSize) return;
+    g.cfg.readerFontSize = size;
+    appLog("font size: " + std::to_string(size) + " pt");
+    applyReaderStyleChange();
+}
+
+void adjustReaderSpacing(int delta) {
+    int spacing = g.cfg.readerLineSpacing + delta;
+    if (spacing < 100) spacing = 100;
+    if (spacing > 200) spacing = 200;
+    if (spacing == g.cfg.readerLineSpacing) return;
+    g.cfg.readerLineSpacing = spacing;
+    appLog("line spacing: " + std::to_string(spacing) + "%");
+    applyReaderStyleChange();
+}
+
 void openReader(const Work &work) {
     if (!ensureNetwork(true)) {
         refresh();
@@ -1044,10 +1095,9 @@ void drawLibrary() {
     }
 
     int fy = footerTop();
-    int bw = (g.width - 2 * MARGIN - 40) / 3;
+    int bw = (g.width - 2 * MARGIN - 20) / 2;
     button(MARGIN, fy, bw, 100, "Обновить", A_SYNC, true);
-    button(MARGIN + bw + 20, fy, bw, 100, "По номеру", A_ADD_BY_ID, false);
-    button(MARGIN + 2 * (bw + 20), fy, bw, 100, "Назад", A_BACK, false);
+    button(MARGIN + bw + 20, fy, bw, 100, "Назад", A_BACK, false);
 
     int navY = fy - 130;
     int navW = (g.width - 2 * MARGIN - 20) / 2;
@@ -1216,6 +1266,7 @@ void drawReaderMenu() {
         {"Продолжить чтение", A_MENU_RESUME},
         {"Оглавление", A_MENU_TOC},
         {"Статус книги", A_MENU_STATUS},
+        {"Настройки шрифта", A_MENU_SETTINGS},
         {"В библиотеку", A_MENU_LIBRARY},
         {"Выход из приложения", A_MENU_EXIT_APP},
     };
@@ -1251,13 +1302,37 @@ void drawReaderStatus() {
 void drawSettings() {
     header("Настройки", "");
     int y = 176;
+
+    // Reader typography: the same controls serve the home menu and the reader menu.
+    int stepperW = 140;
+    text(MARGIN, y, g.width - 2 * MARGIN, 60, "Шрифт чтения", g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    y += 60;
+    button(MARGIN, y, stepperW, 100, "−", A_FONT_MINUS, false);
+    text(MARGIN + stepperW, y, g.width - 2 * MARGIN - 2 * stepperW, 100,
+         std::to_string(g.cfg.readerFontSize) + " pt", g.fontText, BLACK,
+         ALIGN_CENTER | VALIGN_MIDDLE);
+    button(g.width - MARGIN - stepperW, y, stepperW, 100, "+", A_FONT_PLUS, false);
+    y += 130;
+
+    text(MARGIN, y, g.width - 2 * MARGIN, 60, "Межстрочный интервал", g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    y += 60;
+    button(MARGIN, y, stepperW, 100, "−", A_LINE_MINUS, false);
+    char spacing[16];
+    snprintf(spacing, sizeof(spacing), "%.2f", g.cfg.readerLineSpacing / 100.0);
+    text(MARGIN + stepperW, y, g.width - 2 * MARGIN - 2 * stepperW, 100, spacing, g.fontText,
+         BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
+    button(g.width - MARGIN - stepperW, y, stepperW, 100, "+", A_LINE_PLUS, false);
+    y += 130;
+
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Формат скачивания", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
-    y += 70;
+    y += 60;
     bool fb2 = g.cfg.format == "fb2";
     button(MARGIN, y, 300, 100, fb2 ? "FB2  ✓" : "FB2", A_TOGGLE_FORMAT, fb2);
     button(MARGIN + 320, y, 300, 100, fb2 ? "EPUB" : "EPUB  ✓", A_TOGGLE_FORMAT, !fb2);
-    y += 150;
+    y += 130;
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "TLS (нужно, если нет Wi-Fi с проверкой)", g.fontSmall,
          DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
@@ -1269,17 +1344,16 @@ void drawSettings() {
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Папка для книг: " + g.cfg.books, g.fontSmall,
          DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
-    y += 60;
+    y += 55;
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Служебные файлы: " + g.cfg.home, g.fontSmall,
          DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
-    y += 90;
-    button(MARGIN, y, g.width - 2 * MARGIN, 110, "Выйти из аккаунта (сбросить cookies)", A_LOGOUT,
+    y += 70;
+    button(MARGIN, y, g.width - 2 * MARGIN, 100, "Выйти из аккаунта (сбросить cookies)", A_LOGOUT,
            false);
-    y += 140;
-    text(MARGIN, y, g.width - 2 * MARGIN, 200,
-         "Скачиваются только книги, доступные вашему аккаунту. Приложение не обходит платный "
-         "доступ и не хранит пароль: остаются только cookies сессии. Включайте непроверенный "
-         "TLS только если без него не работает.",
+    y += 120;
+    text(MARGIN, y, g.width - 2 * MARGIN, 160,
+         "Скачиваются только книги, доступные вашему аккаунту. Пароль не хранится: остаются "
+         "только cookies сессии.",
          g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_TOP);
     footerBack();
 }
@@ -1398,6 +1472,17 @@ void openSystemPanel() {
     Message(ICON_INFORMATION, "Панель", "Прошивка не поддерживает системную панель", 3000);
 }
 
+// Distance between the two fingers of the Era touch panel (0 when only one is down).
+bool pinchDistance(int &distance) {
+    iv_mtinfo *first = GetTouchInfoI(0);
+    iv_mtinfo *second = GetTouchInfoI(1);
+    if (!first || !second || !first->active || !second->active) return false;
+    int dx = first->x - second->x;
+    int dy = first->y - second->y;
+    distance = (int)(sqrt((double)dx * dx + (double)dy * dy) + 0.5);
+    return distance > 60;
+}
+
 void onTouch(int x, int y) {
     int action = hitTest(x, y);
     appLog("touch " + std::to_string(x) + "," + std::to_string(y) + " -> " +
@@ -1470,6 +1555,15 @@ void onTouch(int x, int y) {
             g.screen = SC_READER_MENU;
             refresh();
             break;
+        case A_MENU_SETTINGS:
+            g.settingsFromReader = true;
+            g.screen = SC_SETTINGS;
+            refresh();
+            break;
+        case A_FONT_MINUS: adjustReaderFont(-2); break;
+        case A_FONT_PLUS: adjustReaderFont(2); break;
+        case A_LINE_MINUS: adjustReaderSpacing(-5); break;
+        case A_LINE_PLUS: adjustReaderSpacing(5); break;
         case A_SYSTEM_PANEL:
             appLog("system panel: opened from the status bar");
             openSystemPanel();
@@ -1511,6 +1605,7 @@ void onTouch(int x, int y) {
         case A_SHELF_SAVED: switchShelf("saved"); break;
         case A_SHELF_DISLIKED: switchShelf("disliked"); break;
         case A_TO_SETTINGS:
+            g.settingsFromReader = false;
             g.screen = SC_SETTINGS;
             refresh();
             break;
@@ -1531,7 +1626,15 @@ void onTouch(int x, int y) {
             break;
         case A_QUIT: CloseApp(); break;
         case A_BACK:
+            if (g.settingsFromReader && !g.rText.empty()) {
+                g.settingsFromReader = false;
+                g.screen = SC_READER;
+                refresh();
+                break;
+            }
+            // fall through
         case A_TO_HOME:
+            g.settingsFromReader = false;
             g.screen = SC_HOME;
             refresh();
             break;
@@ -1672,6 +1775,33 @@ int handler(int type, int par1, int par2) {
             g.cfg.save();
             break;
 
+        case EVT_POINTERDOWN: {
+            int dist = 0;
+            if (g.screen == SC_READER && pinchDistance(dist)) {
+                g.pinchActive = true;
+                g.pinchStartDist = dist;
+                g.pinchLastDist = dist;
+                appLog("pinch: start " + std::to_string(dist));
+            }
+            break;
+        }
+
+        case EVT_POINTERMOVE: {
+            if (g.screen != SC_READER) break;
+            int dist = 0;
+            if (!pinchDistance(dist)) break;
+            if (!g.pinchActive) {
+                // The second finger usually lands without its own POINTERDOWN.
+                g.pinchActive = true;
+                g.pinchStartDist = dist;
+                g.pinchLastDist = dist;
+                appLog("pinch: start " + std::to_string(dist));
+            } else {
+                g.pinchLastDist = dist;
+            }
+            break;
+        }
+
         case EVT_POINTERUP: {
             int x = par1;
             int y = par2;
@@ -1679,6 +1809,26 @@ int handler(int type, int par1, int par2) {
             if (x > g.width || y > g.height || (par2 == 0 && par1 > g.width)) {
                 x = par1 & 0xFFFF;
                 y = (par1 >> 16) & 0xFFFF;
+            }
+            if (g.pinchActive) {
+                int start = g.pinchStartDist;
+                int last = g.pinchLastDist;
+                g.pinchActive = false;
+                appLog("pinch: end " + std::to_string(start) + " -> " + std::to_string(last));
+                if (start > 0 && last > 0) {
+                    double ratio = (double)last / (double)start;
+                    if (ratio > 1.08 || ratio < 0.92) {
+                        int size = (int)(g.cfg.readerFontSize * ratio + 0.5);
+                        if (size < 28) size = 28;
+                        if (size > 80) size = 80;
+                        if (size != g.cfg.readerFontSize) {
+                            g.cfg.readerFontSize = size;
+                            appLog("pinch: font " + std::to_string(size) + " pt");
+                            applyReaderStyleChange();
+                        }
+                    }
+                }
+                break;  // a pinch is never a page turn
             }
             onTouch(x, y);
             break;

@@ -8,6 +8,8 @@ struct Config {
     std::string books;   // where downloaded books are stored
     std::string login;   // remembered e-mail/login (password is never stored)
     std::string format;  // fb2 | epub
+    int readerFontSize = 44;     // pt, reader body text
+    int readerLineSpacing = 120; // percent of the font size (120 = 1.2 em)
     std::string lastSync;
     bool insecureTls = false;  // opt-in fallback when the firmware has no CA bundle
     // Library shelf the user looks at ("reading" by default) and the canonical

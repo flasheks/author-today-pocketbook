@@ -27,7 +27,7 @@ shot 05-reader-page3
 # centre column: the reader menu, then "В библиотеку" (4th item)
 touch 632 840
 shot 06-menu
-touch 632 770
+touch 632 920
 shot 07-library-back
 
 # open the same work again: download is refused, the reader must restore the place
@@ -42,3 +42,18 @@ shot 09-chapters
 # second chapter in the list
 touch 600 340
 shot 10-chapter2
+
+# centre menu -> "Настройки шрифта" (4th item), then the font "−" stepper
+touch 632 840
+touch 632 770
+shot 11-settings-from-reader
+touch 110 286
+shot 12-font-smaller
+
+# "Назад" returns to the book, not to the home screen
+touch 1100 1600
+shot 13-back-in-reader
+
+# two fingers spread -> a larger reader font
+pinch 400 800 900 800 1.5
+shot 14-pinch
