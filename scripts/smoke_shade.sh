@@ -31,17 +31,23 @@ rc=$?
 [ "$rc" -eq 0 ] && echo "PASS app exit code" || { echo "FAIL app exit code ($rc)"; failures=$((failures+1)); }
 
 LOG="$WORK/home/system/author.today/debug.log"
-OPENED=$(grep -ac 'gesture: open system panel' "$LOG" || true)
-[ "${OPENED:-0}" -ge 2 ] && echo "PASS panel opened by the top swipe ($OPENED times)" \
-    || { echo "FAIL panel not opened by the swipe"; failures=$((failures+1)); }
+OPENED=$(grep -ac 'system panel: opened from the status bar' "$LOG" || true)
+[ "${OPENED:-0}" -ge 2 ] && echo "PASS panel opened from the status bar ($OPENED times)" \
+    || { echo "FAIL panel not opened from the status bar"; failures=$((failures+1)); }
 STUB_OPENS=$(grep -ac 'OpenControlPanel' "$WORK/app.log" || true)
 [ "${STUB_OPENS:-0}" -ge 2 ] && echo "PASS OpenControlPanel called ($STUB_OPENS)" \
     || { echo "FAIL OpenControlPanel not called"; failures=$((failures+1)); }
-# A plain tap inside the top strip must not reach the app's hit map.
-if grep -aq 'touch 600,40 ->' "$LOG"; then
-    echo "FAIL top-strip tap reached onTouch"; failures=$((failures+1))
+# A tap on the inert part of the strip must not trigger anything (A_BAR = 37).
+if grep -aq 'touch 600,32 -> 37' "$LOG"; then
+    echo "PASS inert strip tap does nothing"
 else
-    echo "PASS top-strip tap is ignored"
+    echo "FAIL inert strip tap was not the no-op action"; failures=$((failures+1))
+fi
+# The clock is drawn in the strip (HH:MM at x=40, y=0).
+if grep -aqE 'text 40,0,[0-9]+,[0-9]+: [0-9]{2}:[0-9]{2}' "$WORK/app.log"; then
+    echo "PASS clock is drawn in the status strip"
+else
+    echo "FAIL clock is not in the status strip"; failures=$((failures+1))
 fi
 # ... while normal taps below it still work (the library screen opened).
 check "$LOG" "touch 600,400" "normal taps still work"

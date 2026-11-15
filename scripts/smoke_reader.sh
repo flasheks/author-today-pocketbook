@@ -75,6 +75,8 @@ check "$APP_LOG" "Читать здесь" "the app offered to read online"
 check "$APP_LOG" "проверка" "chapter text is drawn on screen"
 check "$APP_LOG" "пагинации" "line is drawn word by word (justification)"
 check "$APP_LOG" "стр." "page counter is in the bottom bar"
+check "$LOG" "bar_y=1610" "chapter strip is laid out at the bottom"
+check "$APP_LOG" "text 40,1616" "chapter strip is drawn at the bottom"
 check "$APP_LOG" "Вторая глава локального двойника" "the other chapter is drawn after the tap"
 # Leave the reader and open the book again: the exact page must come back.
 RESTORED=$(grep -ac 'стр. 3/3' "$APP_LOG" || true)

@@ -71,6 +71,8 @@ enum Action {
     A_MENU_LIBRARY,
     A_MENU_EXIT_APP,
     A_MENU_BACK,
+    A_SYSTEM_PANEL,
+    A_BAR,
     A_STATUS_BASE = 400,   // + 0..3: reading / finished / saved / disliked
     A_WORK_BASE = 1000,
     A_TOC_BASE = 2000
@@ -89,10 +91,6 @@ struct AppState {
     std::string status;
     std::string diagNet;
     std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
-    // Gesture tracking for the top-edge swipe that opens the system panel.
-    int touchStartY = 0;
-    bool topZone = false;
-    bool topSwipeDone = false;
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -124,8 +122,9 @@ char g_editBuffer[256];
 const char *kVersion = "1.0";
 
 const int MARGIN = 40;
-// Swiping down from this top strip opens the system control panel ("the shade").
-const int TOP_SHADE_STRIP = 90;
+// A system-style strip on every screen: clock on the left, the shade arrow on the
+// right. It replaces the swipe gesture, which the firmware does not deliver reliably.
+const int BAR_H = 64;
 
 void refresh();
 void syncLibrary();
@@ -197,14 +196,33 @@ void button(int x, int y, int w, int h, const std::string &label, int action, bo
     addHit(x, y, w, h, action);
 }
 
+// System-style strip on every screen: the clock on the left, a down arrow on the
+// right that opens the PocketBook control panel (the "shade").
+void drawStatusBar() {
+    time_t now = time(nullptr);
+    struct tm *tmNow = localtime(&now);
+    char clock[16] = "--:--";
+    if (tmNow) snprintf(clock, sizeof(clock), "%02d:%02d", tmNow->tm_hour, tmNow->tm_min);
+    text(MARGIN, 0, 220, BAR_H, clock, g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
+
+    int cx = g.width - MARGIN - 40;
+    int cy = BAR_H / 2 - 6;
+    for (int i = 0; i < 13; i++) {
+        DrawLine(cx - 13 + i, cy + i, cx + 13 - i, cy + i, BLACK);
+    }
+    addHit(g.width - MARGIN - 100, 0, 140, BAR_H, A_SYSTEM_PANEL);
+    addHit(0, 0, g.width, BAR_H, A_BAR);  // the rest of the strip is inert
+    DrawLine(0, BAR_H - 1, g.width, BAR_H - 1, LGRAY);
+}
+
 void header(const std::string &title, const std::string &right) {
-    text(MARGIN, 24, g.width - 2 * MARGIN, 80, title, g.fontTitle, BLACK,
+    text(MARGIN, BAR_H + 8, g.width - 2 * MARGIN, 80, title, g.fontTitle, BLACK,
          ALIGN_LEFT | VALIGN_MIDDLE);
     if (!right.empty()) {
-        text(MARGIN, 24, g.width - 2 * MARGIN, 80, right, g.fontSmall, DGRAY,
+        text(MARGIN, BAR_H + 8, g.width - 2 * MARGIN, 80, right, g.fontSmall, DGRAY,
              ALIGN_RIGHT | VALIGN_MIDDLE);
     }
-    DrawLine(MARGIN, 112, g.width - MARGIN, 112, BLACK);
+    DrawLine(MARGIN, BAR_H + 96, g.width - MARGIN, BAR_H + 96, BLACK);
 }
 
 int footerTop() { return g.height - 130; }
@@ -440,7 +458,7 @@ void addById(const std::string &rawId) {
 // reader: /reader/<workId> gives the chapter list, /reader/<workId>/chapter?id=
 // gives the text (obfuscated, see reader.cpp). Everything below is UI + layout.
 
-const int READER_TOP = 20;    // first text line: no header in the reader any more
+const int READER_TOP = 84;    // first text line: below the status strip
 const int READER_FOOT = 70;   // bottom strip: chapter title + page counters
 
 int readerLineHeight() {
@@ -462,7 +480,7 @@ int readerLinesPerPage() {
 }
 
 // Rows of the chapter list (same layout as the library list, but a lower row).
-int tocRowsPerPage() { return ui::rowsPerPage(footerTop() - 130 - 140, 110); }
+int tocRowsPerPage() { return ui::rowsPerPage(footerTop() - 130 - 176, 110); }
 
 // Where we are inside the current chapter, percent (0..100). The site uses the same
 // unit (chapterProgress in the reader page), so both sides can continue from it.
@@ -550,6 +568,9 @@ void relayoutReader() {
     g.rLines = reader::wrapText(g.rText, g.width - 2 * MARGIN, readerIndent(), measure);
     g.rPages = reader::paginate(g.rLines, readerLinesPerPage());
     if (g.rPage >= g.rPages.size()) g.rPage = g.rPages.size() - 1;
+    appLog("reader layout: " + std::to_string(g.width) + "x" + std::to_string(g.height) +
+           " lines/page=" + std::to_string(readerLinesPerPage()) +
+           " bar_y=" + std::to_string(g.height - READER_FOOT));
 }
 
 // Tells the site where we are (best effort, no UI): the browser then continues from
@@ -876,7 +897,7 @@ void drawHome() {
     header("Author.Today", "для PocketBook");
     bool compact = g.height < 1400;
 
-    int y = compact ? 140 : 170;
+    int y = compact ? 200 : 230;
     std::string account = g.userName.empty() ? std::string("аккаунт не проверен")
                                              : ("аккаунт: " + g.userName);
     std::string statusLine = g.ata.hasCookies() ? ("Вход сохранён · " + account)
@@ -888,7 +909,7 @@ void drawHome() {
          ALIGN_LEFT | VALIGN_MIDDLE);
 
     // The Era can be rotated; keep the button block inside the screen either way.
-    y = compact ? 270 : 340;
+    y = compact ? 320 : 380;
     int bh = compact ? 95 : 130;
     int gap = compact ? 14 : 26;
     int bw = g.width - 2 * MARGIN;
@@ -911,7 +932,7 @@ void drawHome() {
 
 void drawLogin() {
     header("Вход в author.today", "");
-    int y = 170;
+    int y = 176;
     int rowH = 140;
 
     std::string loginShown = g.loginField.empty() ? "<нажмите, чтобы ввести>" : g.loginField;
@@ -949,7 +970,7 @@ void drawLogin() {
 }
 
 void drawLibrary() {
-    int filterTop = 120;
+    int filterTop = 176;
     int filterH = 90;
     int listTop = filterTop + filterH + 16;
     int navHeight = 130;
@@ -1022,7 +1043,7 @@ void drawLibrary() {
 }
 
 void drawChapterList() {
-    int listTop = 140;
+    int listTop = 176;
     int perPage = tocRowsPerPage();
     int pages = ui::pageCount((int)g.rBook.chapters.size(), perPage);
     g.tocPage = ui::clampPage(g.tocPage, pages);
@@ -1151,14 +1172,14 @@ void drawReader() {
     //   left column, top      -> back to the library
     //   left column, middle+bottom -> previous page
     int cw = g.width / 3;
-    int chh = g.height / 3;
+    int chh = (g.height - BAR_H) / 3;
     for (int row = 0; row < 3; row++) {
-        addHit(2 * cw, row * chh, g.width - 2 * cw, chh, A_READ_NEXT);
-        addHit(cw, row * chh, cw, chh, A_MENU);
+        addHit(2 * cw, BAR_H + row * chh, g.width - 2 * cw, chh, A_READ_NEXT);
+        addHit(cw, BAR_H + row * chh, cw, chh, A_MENU);
     }
-    addHit(0, 0, cw, chh, A_READ_BACK);
-    addHit(0, chh, cw, chh, A_READ_PREV);
-    addHit(0, 2 * chh, cw, g.height - 2 * chh, A_READ_PREV);
+    addHit(0, BAR_H, cw, chh, A_READ_BACK);
+    addHit(0, BAR_H + chh, cw, chh, A_READ_PREV);
+    addHit(0, BAR_H + 2 * chh, cw, g.height - BAR_H - 2 * chh, A_READ_PREV);
 }
 
 std::string currentWorkState() {
@@ -1171,7 +1192,7 @@ std::string currentWorkState() {
 void drawReaderMenu() {
     header("Чтение", "");
     if (!g.rBook.title.empty()) {
-        text(MARGIN, 118, g.width - 2 * MARGIN, 56, g.rBook.title, g.fontSmall, DGRAY,
+        text(MARGIN, 176, g.width - 2 * MARGIN, 56, g.rBook.title, g.fontSmall, DGRAY,
              ALIGN_LEFT | VALIGN_MIDDLE);
     }
     struct MenuItem {
@@ -1185,7 +1206,7 @@ void drawReaderMenu() {
         {"В библиотеку", A_MENU_LIBRARY},
         {"Выход из приложения", A_MENU_EXIT_APP},
     };
-    int y = 190;
+    int y = 254;
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
         button(MARGIN, y, g.width - 2 * MARGIN, 130, items[i].label, items[i].action, false);
         y += 150;
@@ -1195,17 +1216,17 @@ void drawReaderMenu() {
 void drawReaderStatus() {
     header("Статус книги", "");
     if (!g.rBook.title.empty()) {
-        text(MARGIN, 118, g.width - 2 * MARGIN, 56, g.rBook.title, g.fontSmall, DGRAY,
+        text(MARGIN, 176, g.width - 2 * MARGIN, 56, g.rBook.title, g.fontSmall, DGRAY,
              ALIGN_LEFT | VALIGN_MIDDLE);
     }
     std::string current = currentWorkState();
     if (!current.empty()) {
-        text(MARGIN, 176, g.width - 2 * MARGIN, 50, "сейчас: " + shelfLabel(current),
+        text(MARGIN, 240, g.width - 2 * MARGIN, 50, "сейчас: " + shelfLabel(current),
              g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
     }
     static const char *states[] = {"reading", "finished", "saved", "disliked"};
     static const char *labels[] = {"Читаю", "Прочитано", "Отложено", "Не интересно"};
-    int y = 240;
+    int y = 304;
     for (int i = 0; i < 4; i++) {
         button(MARGIN, y, g.width - 2 * MARGIN, 130, labels[i], A_STATUS_BASE + i,
                current == states[i]);
@@ -1216,7 +1237,7 @@ void drawReaderStatus() {
 
 void drawSettings() {
     header("Настройки", "");
-    int y = 170;
+    int y = 176;
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Формат скачивания", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
     y += 70;
@@ -1252,7 +1273,7 @@ void drawSettings() {
 
 void drawDiag() {
     header("Диагностика", std::string("v") + kVersion);
-    int y = 150;
+    int y = 176;
     int lh = 62;
     auto row = [&](const std::string &label, const std::string &value) {
         text(MARGIN, y, g.width - 2 * MARGIN, lh, label, g.fontSmall, DGRAY,
@@ -1288,6 +1309,7 @@ void refresh() {
     if (!g.initialized) return;
     g.hits.clear();
     ClearScreen();
+    drawStatusBar();
     switch (g.screen) {
         case SC_HOME: drawHome(); break;
         case SC_LOGIN: drawLogin(); break;
@@ -1406,6 +1428,12 @@ void onTouch(int x, int y) {
             g.screen = SC_READER_MENU;
             refresh();
             break;
+        case A_SYSTEM_PANEL:
+            appLog("system panel: opened from the status bar");
+            openSystemPanel();
+            break;
+        case A_BAR:
+            break;  // inert part of the status strip
         case A_MENU_EXIT_APP:
             g.cfg.save();
             CloseApp();
@@ -1591,31 +1619,6 @@ int handler(int type, int par1, int par2) {
             g.cfg.save();
             break;
 
-        case EVT_POINTERDOWN: {
-            int x = par1;
-            int y = par2;
-            if (x > g.width || y > g.height || (par2 == 0 && par1 > g.width)) {
-                x = par1 & 0xFFFF;
-                y = (par1 >> 16) & 0xFFFF;
-            }
-            g.touchStartY = y;
-            g.topZone = (y < TOP_SHADE_STRIP);
-            g.topSwipeDone = false;
-            break;
-        }
-
-        case EVT_POINTERMOVE: {
-            int y = par2;
-            if (g.topZone && !g.topSwipeDone && y - g.touchStartY >= 60) {
-                // Swipe down from the top: hand it to the system control panel.
-                g.topSwipeDone = true;
-                g.topZone = false;
-                appLog("gesture: open system panel");
-                openSystemPanel();
-            }
-            break;
-        }
-
         case EVT_POINTERUP: {
             int x = par1;
             int y = par2;
@@ -1624,26 +1627,9 @@ int handler(int type, int par1, int par2) {
                 x = par1 & 0xFFFF;
                 y = (par1 >> 16) & 0xFFFF;
             }
-            if (g.topSwipeDone) {
-                g.topSwipeDone = false;
-                g.topZone = false;
-                break;  // the swipe belonged to the system panel
-            }
-            if (g.topZone) {
-                g.topZone = false;
-                if (y - g.touchStartY >= 60) {
-                    appLog("gesture: open system panel");
-                    openSystemPanel();
-                }
-                break;  // the top strip is reserved for the system gesture
-            }
-            // Also covers firmwares that deliver only POINTERUP: taps in the strip
-            // never reach the app's hit map.
-            if (y < TOP_SHADE_STRIP) break;
             onTouch(x, y);
             break;
         }
-
         case EVT_KEYPRESS:
             appLog("key 0x" + std::to_string(par1));
             if (par1 == IV_KEY_BACK || par1 == IV_KEY_HOME) {
