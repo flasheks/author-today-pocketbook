@@ -128,6 +128,7 @@ const int BAR_H = 64;
 
 void refresh();
 void syncLibrary();
+void captureScreen(const char *tag);
 void updateLocalWorkState(const std::string &workId, const std::string &state);
 void onIdTyped(char *value);
 void openReader(const Work &work);
@@ -277,6 +278,18 @@ void showBusy(const std::string &title, const std::string &subtitle) {
     text(MARGIN, g.height / 3 + 110, g.width - 2 * MARGIN, 90, subtitle, g.fontSmall, DGRAY,
          ALIGN_CENTER | VALIGN_MIDDLE);
     FullUpdate();
+
+    const char *tag = "other";
+    switch (g.screen) {
+        case SC_READER: tag = "reader"; break;
+        case SC_READER_MENU: tag = "menu"; break;
+        case SC_READER_STATUS: tag = "status"; break;
+        case SC_CHAPTERS: tag = "chapters"; break;
+        case SC_LIBRARY: tag = "library"; break;
+        case SC_HOME: tag = "home"; break;
+        default: break;
+    }
+    captureScreen(tag);
 }
 
 void updateProgress(int percent) {
@@ -1305,6 +1318,23 @@ void drawDiag() {
     button(MARGIN + bw + 20, fy, bw, 100, "Назад", A_BACK, false);
 }
 
+// Debug aid: when a "capture" file exists in the state dir, each screen render is
+// dumped to screen-<name>.png so the layout on the device can be checked on a PC.
+void captureScreen(const char *tag) {
+    static time_t lastTime = 0;
+    static std::string lastTag;
+    if (!util::fileExists(g.cfg.home + "/capture")) return;
+    time_t now = time(nullptr);
+    if (now == lastTime && lastTag == tag) return;
+    lastTime = now;
+    lastTag = tag;
+    ibitmap *screen = BitmapFromScreen(0, 0, g.width, g.height);
+    if (!screen) return;
+    std::string path = g.cfg.home + "/screen-" + tag + ".png";
+    int ok = SavePNG(path.c_str(), screen);
+    appLog("capture " + path + (ok == 0 ? " ok" : " failed"));
+}
+
 void refresh() {
     if (!g.initialized) return;
     g.hits.clear();
@@ -1322,6 +1352,18 @@ void refresh() {
         case SC_READER_STATUS: drawReaderStatus(); break;
     }
     FullUpdate();
+
+    const char *tag = "other";
+    switch (g.screen) {
+        case SC_READER: tag = "reader"; break;
+        case SC_READER_MENU: tag = "menu"; break;
+        case SC_READER_STATUS: tag = "status"; break;
+        case SC_CHAPTERS: tag = "chapters"; break;
+        case SC_LIBRARY: tag = "library"; break;
+        case SC_HOME: tag = "home"; break;
+        default: break;
+    }
+    captureScreen(tag);
 }
 
 // ---------------------------------------------------------------- events
