@@ -40,6 +40,15 @@ int main() {
     CHECK(util::urlEncode("a b&c=d/е") == "a%20b%26c%3Dd%2F%D0%B5");
     CHECK(util::urlDecode("a%20b%26c") == "a b&c");
 
+    CHECK(util::pluralBooks(0) == "книг");
+    CHECK(util::pluralBooks(1) == "книга");
+    CHECK(util::pluralBooks(2) == "книги");
+    CHECK(util::pluralBooks(4) == "книги");
+    CHECK(util::pluralBooks(5) == "книг");
+    CHECK(util::pluralBooks(11) == "книг");
+    CHECK(util::pluralBooks(21) == "книга");
+    CHECK(util::pluralBooks(22) == "книги");
+    CHECK(util::pluralBooks(111) == "книг");
     CHECK(util::formatBytes(999) == "999 B");
     CHECK(util::formatBytes(2048).find("KB") != std::string::npos);
     CHECK(util::basenameOf("/mnt/ext1/Books/a.fb2") == "a.fb2");

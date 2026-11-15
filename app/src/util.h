@@ -13,6 +13,9 @@ bool contains(const std::string &s, const std::string &needle);
 size_t findCI(const std::string &haystack, const std::string &needle, size_t from = 0);
 std::string toLowerAscii(std::string s);
 
+// Russian plural of "книга": 1 книга, 2 книги, 5 книг (also 11 книг, 21 книга).
+std::string pluralBooks(int count);
+
 // HTML helpers (author.today serves HTML, we only need a few attributes/texts).
 std::string htmlUnescape(const std::string &s);
 std::string stripTags(const std::string &s);

@@ -383,8 +383,8 @@ void switchShelf(const std::string &state) {
     g.ata.applyDownloadMarks(cached);
     g.works = cached;
     g.screen = SC_LIBRARY;
-    g.status = "Полка «" + shelfLabel(state) + "»: " + std::to_string((int)g.works.size()) +
-               " книг";
+    g.status = "Полка «" + shelfLabel(state) + "»: " + std::to_string((int)g.works.size()) + " " +
+               util::pluralBooks((int)g.works.size());
     refresh();
     syncLibrary();
 }
@@ -409,7 +409,8 @@ void syncLibrary() {
         g.screen = SC_LIBRARY;
         g.page = 0;
         g.status = "Полка «" + shelfLabel(g.libraryState) + "»: " +
-                   std::to_string((int)g.works.size()) + " книг";
+                   std::to_string((int)g.works.size()) + " " +
+                   util::pluralBooks((int)g.works.size());
         refresh();
         return;
     }
@@ -958,8 +959,8 @@ void drawHome() {
     bool compact = g.height < 1400;
 
     int y = compact ? 200 : 230;
-    text(MARGIN, y, g.width - 2 * MARGIN, 55, g.status, g.fontSmall, DGRAY,
-         ALIGN_LEFT | VALIGN_MIDDLE);
+    text(MARGIN, y, g.width - 2 * MARGIN, 110, g.status, g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_TOP);
 
     // The Era can be rotated; keep the button block inside the screen either way.
     y = compact ? 320 : 380;
@@ -1705,9 +1706,11 @@ int handler(int type, int par1, int par2) {
             g.ata.loadCachedLibrary(g.works, g.libraryState);
             g.ata.applyDownloadMarks(g.works);
             if (!g.works.empty()) {
-                g.status = "Список из кэша: " + std::to_string((int)g.works.size()) + " книг";
+                g.status = "Список из кэша: " + std::to_string((int)g.works.size()) + " " +
+                           util::pluralBooks((int)g.works.size()) +
+                           ". Нажмите «Обновить с сайта», чтобы увидеть изменения.";
             } else {
-                g.status = "Нажмите «Моя библиотека», чтобы загрузить список";
+                g.status = "Список пуст. Нажмите «Обновить с сайта», чтобы загрузить библиотеку.";
             }
             refresh();
             break;

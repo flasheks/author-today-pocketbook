@@ -24,6 +24,8 @@ rc=$?
 [ "$rc" -eq 0 ] && echo "PASS stub run exit code" || { echo "FAIL stub run exit code ($rc)"; failures=$((failures+1)); }
 check "$LOG1" "OpenScreen 1264x1680" "InkView started with Era geometry"
 check "$LOG1" "Моя библиотека" "home buttons drawn"
+check "$LOG1" "Список пуст. Нажмите «Обновить с сайта»" "empty cache hints to update"
+check "$LOG2" "Список из кэша: 12 книг" "cache line pluralises and hints to update"
 check "$LOG1" "Вход в author.today" "library without session opens login"
 check "$LOG1" "message(3,4000) Вход" "empty login shows a warning"
 check "$LOG1" "46 pt" "reader font stepper works"

@@ -27,6 +27,15 @@ bool contains(const std::string &s, const std::string &needle) {
     return s.find(needle) != std::string::npos;
 }
 
+std::string pluralBooks(int count) {
+    int n = count < 0 ? 0 : count;
+    int mod100 = n % 100;
+    int mod10 = n % 10;
+    if (mod10 == 1 && mod100 != 11) return "книга";
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return "книги";
+    return "книг";
+}
+
 std::string toLowerAscii(std::string s) {
     for (size_t i = 0; i < s.size(); i++) {
         if (s[i] >= 'A' && s[i] <= 'Z') s[i] = (char)(s[i] - 'A' + 'a');
