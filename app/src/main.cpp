@@ -1610,6 +1610,17 @@ int handler(int type, int par1, int par2) {
             if (!g.cfg.libraryState.empty()) g.libraryState = g.cfg.libraryState;
             appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +
                    g.cfg.home + " books=" + g.cfg.books + " shelf=" + g.libraryState);
+
+            // The firmware may show our canvas shifted by the status panel height (the
+            // bottom rows then wrap to the top). We draw our own status strip, so ask
+            // for an unshifted framebuffer - otherwise the chapter line lands on top.
+            appLog("panel: type=" + std::to_string(GetPanelType()) +
+                   " height=" + std::to_string(PanelHeight()) +
+                   " fb_offset=" + std::to_string(PanelHeightFBOffset()));
+            SetPanelType(PANEL_ENABLED | PANEL_NO_FB_OFFSET);
+            appLog("panel after: type=" + std::to_string(GetPanelType()) +
+                   " height=" + std::to_string(PanelHeight()) +
+                   " fb_offset=" + std::to_string(PanelHeightFBOffset()));
             g.ata.loadCachedLibrary(g.works, g.libraryState);
             g.ata.applyDownloadMarks(g.works);
             if (!g.works.empty()) {

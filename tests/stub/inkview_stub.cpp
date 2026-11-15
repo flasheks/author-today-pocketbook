@@ -599,6 +599,13 @@ int DialogSynchro(int icon, const char *title, const char *text, const char *but
     return 1;  // "Открыть"
 }
 
+// The firmware status panel: the real device shifts the framebuffer by the panel
+// height unless PANEL_NO_FB_OFFSET is passed; the stub simply reports no offset.
+int GetPanelType() { return 0; }
+void SetPanelType(int type) { fprintf(stderr, "[stub] SetPanelType(%d)\n", type); }
+int PanelHeight() { return 0; }
+int PanelHeightFBOffset() { return 0; }
+
 void OpenControlPanel(control_panel *ctx) {
     (void)ctx;
     fprintf(stderr, "[stub] OpenControlPanel (system shade)\n");
