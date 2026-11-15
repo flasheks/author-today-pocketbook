@@ -141,6 +141,145 @@ std::string collapseSpaces(const std::string &s) {
     return trim(out);
 }
 
+// Decodes one UTF-8 sequence at `i` (which points at its first byte) into a code
+// point and advances `i`. Invalid input yields '?' and consumes one byte.
+static unsigned decodeUtf8At(const std::string &s, size_t &i) {
+    unsigned char c = (unsigned char)s[i];
+    if (c < 0x80) {
+        i++;
+        return c;
+    }
+    int extra = 0;
+    unsigned cp = 0;
+    if ((c & 0xE0) == 0xC0) { extra = 1; cp = c & 0x1F; }
+    else if ((c & 0xF0) == 0xE0) { extra = 2; cp = c & 0x0F; }
+    else if ((c & 0xF8) == 0xF0) { extra = 3; cp = c & 0x07; }
+    else { i++; return '?'; }
+    if (i + extra >= s.size()) { i++; return '?'; }
+    for (int k = 1; k <= extra; k++) {
+        unsigned char cc = (unsigned char)s[i + k];
+        if ((cc & 0xC0) != 0x80) { i++; return '?'; }
+        cp = (cp << 6) | (cc & 0x3F);
+    }
+    i += extra + 1;
+    return cp;
+}
+
+static void appendUtf8(std::string &out, unsigned cp) {
+    if (cp < 0x80) {
+        out += (char)cp;
+    } else if (cp < 0x800) {
+        out += (char)(0xC0 | (cp >> 6));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else if (cp < 0x10000) {
+        out += (char)(0xE0 | (cp >> 12));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    } else {
+        out += (char)(0xF0 | (cp >> 18));
+        out += (char)(0x80 | ((cp >> 12) & 0x3F));
+        out += (char)(0x80 | ((cp >> 6) & 0x3F));
+        out += (char)(0x80 | (cp & 0x3F));
+    }
+}
+
+// Reads one \uXXXX escape at s[i] (i points at the backslash) as 0..0xFFFF.
+static bool readUnicodeEscape(const std::string &s, size_t &i, unsigned &unit) {
+    if (i + 5 >= s.size() || s[i] != '\\' || s[i + 1] != 'u') return false;
+    unsigned value = 0;
+    for (size_t k = 2; k <= 5; k++) {
+        char c = s[i + k];
+        int v;
+        if (c >= '0' && c <= '9') v = c - '0';
+        else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+        else return false;
+        value = value * 16 + (unsigned)v;
+    }
+    unit = value;
+    i += 6;
+    return true;
+}
+
+std::vector<unsigned> jsonStringUnits(const std::string &s, size_t quote, size_t *endQuote) {
+    std::vector<unsigned> units;
+    if (quote >= s.size()) {
+        if (endQuote) *endQuote = s.size();
+        return units;
+    }
+    char delim = s[quote];
+    size_t i = quote + 1;
+    while (i < s.size()) {
+        char c = s[i];
+        if (c == delim) {
+            if (endQuote) *endQuote = i;
+            return units;
+        }
+        if (c != '\\') {
+            unsigned cp = decodeUtf8At(s, i);
+            if (cp < 0x10000) {
+                units.push_back(cp);
+            } else {
+                cp -= 0x10000;
+                units.push_back(0xD800 + (cp >> 10));
+                units.push_back(0xDC00 + (cp & 0x3FF));
+            }
+            continue;
+        }
+        if (i + 1 >= s.size()) break;
+        char e = s[i + 1];
+        unsigned unit = 0;
+        switch (e) {
+            case 'n': unit = '\n'; i += 2; break;
+            case 't': unit = '\t'; i += 2; break;
+            case 'r': unit = '\r'; i += 2; break;
+            case 'b': unit = '\b'; i += 2; break;
+            case 'f': unit = '\f'; i += 2; break;
+            case '"': unit = '"'; i += 2; break;
+            case '\'': unit = '\''; i += 2; break;
+            case '\\': unit = '\\'; i += 2; break;
+            case '/': unit = '/'; i += 2; break;
+            case 'u':
+                if (readUnicodeEscape(s, i, unit)) {
+                    units.push_back(unit);
+                    continue;
+                }
+                // Broken escape: keep the letter so nothing is lost.
+                units.push_back('u');
+                i += 2;
+                continue;
+            default:
+                units.push_back((unsigned char)e);
+                i += 2;
+                continue;
+        }
+        units.push_back(unit);
+    }
+    if (endQuote) *endQuote = s.size();
+    return units;
+}
+
+std::string utf16ToUtf8(const std::vector<unsigned> &units) {
+    std::string out;
+    out.reserve(units.size());
+    for (size_t i = 0; i < units.size(); i++) {
+        unsigned u = units[i];
+        if (u >= 0xD800 && u <= 0xDBFF && i + 1 < units.size() && units[i + 1] >= 0xDC00 &&
+            units[i + 1] <= 0xDFFF) {
+            unsigned cp = 0x10000 + ((u - 0xD800) << 10) + (units[i + 1] - 0xDC00);
+            appendUtf8(out, cp);
+            i++;
+            continue;
+        }
+        appendUtf8(out, u);
+    }
+    return out;
+}
+
+std::string jsonString(const std::string &s, size_t quote, size_t *endQuote) {
+    return utf16ToUtf8(jsonStringUnits(s, quote, endQuote));
+}
+
 // Minimal UTF-8 decoder used by slugify() to transliterate Cyrillic file names.
 static unsigned decodeUtf8(const std::string &s, size_t &i) {
     unsigned char c = (unsigned char)s[i];

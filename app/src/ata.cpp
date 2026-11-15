@@ -2,6 +2,7 @@
 
 #include <netdb.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -62,16 +63,54 @@ size_t findClass(const std::string &html, size_t from, size_t to, const std::str
     return std::string::npos;
 }
 
-// Text of <div class="name">...</div> inside [from, to) - the mobile layout puts the
-// title and authors into such divs instead of links.
-std::string divTextByClass(const std::string &html, size_t from, size_t to, const std::string &name) {
+// Text of the element whose class starts with `name` inside [from, to):
+//   <div class="workcard-title">Название</div>          (mobile cards)
+//   <h4 class="bookcard-title"><a href="/work/1">…</a></h4>   (desktop cards)
+// The closing tag is matched by its own name, so h4/h5 work as well as div.
+std::string textByClass(const std::string &html, size_t from, size_t to, const std::string &name) {
     size_t cls = findClass(html, from, to, name);
     if (cls == std::string::npos) return "";
-    size_t gt = html.find('>', cls);
-    if (gt == std::string::npos || gt >= to) return "";
-    size_t close = html.find("</div>", gt);
-    if (close == std::string::npos) return "";
-    return util::collapseSpaces(util::stripTags(html.substr(gt + 1, close - gt - 1)));
+
+    size_t tagStart = html.rfind('<', cls);
+    if (tagStart == std::string::npos) return "";
+    size_t tagEnd = html.find('>', tagStart);
+    if (tagEnd == std::string::npos || tagEnd >= to) return "";
+
+    std::string tag;
+    for (size_t i = tagStart + 1; i < tagEnd; i++) {
+        char c = html[i];
+        if (c >= 'A' && c <= 'Z') tag += (char)(c - 'A' + 'a');
+        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) tag += c;
+        else break;
+    }
+    if (tag.empty() || tag == "input" || tag == "img" || tag == "br" || tag == "meta") return "";
+
+    const std::string open = "<" + tag;
+    const std::string close = "</" + tag + ">";
+    int depth = 1;
+    size_t pos = tagEnd + 1;
+    while (pos < to) {
+        size_t closePos = html.find(close, pos);
+        if (closePos == std::string::npos || closePos >= to) return "";
+        size_t openPos = html.find(open, pos);
+        if (openPos != std::string::npos && openPos < closePos) {
+            size_t after = openPos + open.size();
+            char next = after < html.size() ? html[after] : '>';
+            if (next == ' ' || next == '>' || next == '/' || next == '\t' || next == '\n' ||
+                next == '\r') {
+                depth++;
+            }
+            pos = after;
+            continue;
+        }
+        depth--;
+        if (depth == 0) {
+            return util::collapseSpaces(
+                util::stripTags(html.substr(tagEnd + 1, closePos - tagEnd - 1)));
+        }
+        pos = closePos + close.size();
+    }
+    return "";
 }
 
 // <img alt="Обложка <title>"> - last-resort title source.
@@ -174,26 +213,15 @@ std::string jsonFirstMessage(const std::string &json) {
     return jsonStringAt(json, q);
 }
 
-// The library page shows books only for an authenticated session; the login link
-// shows up for anonymous visitors.
-bool pageLooksLoggedIn(const std::string &html) {
-    if (util::contains(html, "/account/logout")) return true;
-    std::vector<Work> works;
-    AuthorToday::parseLibraryHtml(html, works);
-    if (!works.empty()) return true;
-    if (util::contains(html, "href=\"/account/login\"")) return false;
-    if (util::findCI(html, "showLoginModal") != std::string::npos) return false;
-    return false;
-}
-
-std::string extractUserName(const std::string &html) {
-    // The account menu links to /u/<login> and shows its title next to the avatar.
-    size_t pos = html.find("href=\"/u/");
-    if (pos == std::string::npos) return "";
-    size_t start = html.rfind('<', pos);
-    if (start == std::string::npos) return "";
-    std::string text = anchorText(html, start, 120);
-    return text;
+// The reader says "isSuccessful": false with a machine-readable code in messages:
+// Unauthorized / Paid / Suspended / Unadulted (see the site's reader JS).
+std::string readerAccessMessage(const std::string &code) {
+    if (code == "Unauthorized") return "Сайт требует вход: откройте «Вход» и авторизуйтесь";
+    if (code == "Paid") return "Книга платная и не открыта этому аккаунту — сайт не даёт текст";
+    if (code == "Suspended") return "Доступ к главам приостановлен сайтом";
+    if (code == "Unadulted") return "Сайт требует подтвердить возраст (18+) в профиле";
+    if (code.empty()) return "Сайт не отдал текст главы";
+    return code;
 }
 
 bool looksLikeHtml(const std::string &path) {
@@ -221,7 +249,16 @@ void AuthorToday::setup(const Config &cfg) {
     http_.setInsecureTls(cfg_.insecureTls);
 }
 
-bool AuthorToday::hasCookies() const { return util::fileExists(cfg_.cookiesPath()); }
+bool AuthorToday::hasCookies() const {
+    return authenticated_ || util::fileExists(cfg_.cookiesPath());
+}
+
+// A session cookie is a password: keep it in the file as soon as we have one, so a
+// device that dies or kills the app does not ask for the password again.
+void AuthorToday::markAuthenticated(bool value) {
+    authenticated_ = value;
+    if (value) http_.flushCookies();
+}
 
 void AuthorToday::log(const std::string &line) const {
     FILE *f = fopen(cfg_.debugLogPath().c_str(), "a");
@@ -242,9 +279,11 @@ bool AuthorToday::checkSession(std::string &userName) {
         log("session check failed: " + lastError_);
         return false;
     }
-    bool loggedIn = pageLooksLoggedIn(page.body);
+    bool loggedIn = pageLooksLoggedIn(page);
+    markAuthenticated(loggedIn);
     if (loggedIn) userName = extractUserName(page.body);
-    log(std::string("session: ") + (loggedIn ? "logged in" : "anonymous"));
+    log(std::string("session: ") + (loggedIn ? "logged in" : "anonymous") +
+        (page.url.empty() ? "" : " (" + page.url + ")"));
     return loggedIn;
 }
 
@@ -279,9 +318,28 @@ bool AuthorToday::login(const std::string &user, const std::string &password,
 
     // The login endpoint answers with JSON:
     //   {"isSuccessful":false,"isWarning":false,"messages":["Неверный логин или пароль."],"data":null}
+    // and, for an unknown device, isSuccessful:true with data.confirmEmailEnabled /
+    // data.twoFactorEnabled — the session only starts after the code from the e-mail.
     bool verdict = false;
     if (jsonBoolField(post.body, "isSuccessful", verdict)) {
         if (verdict) {
+            bool needEmailCode = false;
+            bool needTwoFactor = false;
+            jsonBoolField(post.body, "confirmEmailEnabled", needEmailCode);
+            jsonBoolField(post.body, "twoFactorEnabled", needTwoFactor);
+            if (needEmailCode || needTwoFactor) {
+                if (code.empty()) {
+                    err = needTwoFactor
+                              ? "Сайт требует код двухфакторной аутентификации — введите его в поле «Код» и войдите снова"
+                              : "Сайт подтверждает вход с нового устройства: введите код из письма в поле «Код» и войдите снова";
+                    log("login needs a confirmation code");
+                    return false;
+                }
+                err = "Код не подошёл — проверьте его и попробуйте снова";
+                log("login: code not accepted");
+                return false;
+            }
+            markAuthenticated(true);
             log("login ok (json) for " + user);
             return true;
         }
@@ -311,6 +369,7 @@ bool AuthorToday::login(const std::string &user, const std::string &password,
 }
 
 void AuthorToday::logout() {
+    authenticated_ = false;
     http_.clearCookies();
     log("logout");
 }
@@ -318,18 +377,33 @@ void AuthorToday::logout() {
 void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &works) {
     works.clear();
 
-    // author.today serves two layouts for the same content:
-    //   desktop: <a href="/work/123">Название</a> inside .bookcard-title  (+ .bookcard-authors links)
-    //   mobile:  <a href="/work/123"><img alt="Обложка Название"></a> and plain
-    //            <div class="workcard-title">Название</div> / .workcard-authors next to it
-    // The cover anchor of a desktop card carries only the badge ("Эксклюзив"), so the
-    // title is taken from markup first and from the longest anchor text second.
+    // автор.точка сегодня отдаёт три вида карточек одного и того же:
+    //   ссылка   <a href="/work/123">Название</a>                  (десктоп, главная)
+    //   карточка <div class="workcard" data-work-id="123" …>       (мобильная библиотека)
+    //   карточка <div class="bookcard" id="work-123" …>            (десктопная библиотека)
+    // В мобильной вёрстке библиотеки ссылок на /work/ нет вообще, поэтому id
+    // собирается из всех трёх мест, а порядок карточек берётся по позиции в HTML.
     struct Found {
         std::string id;
         size_t firstPos;
         std::string anchorTitle;
     };
     std::vector<Found> found;
+
+    auto addId = [&found](const std::string &id, size_t pos, const std::string &title) {
+        for (size_t i = 0; i < found.size(); i++) {
+            if (found[i].id == id) {
+                if (pos < found[i].firstPos) found[i].firstPos = pos;
+                if (title.size() > found[i].anchorTitle.size()) found[i].anchorTitle = title;
+                return;
+            }
+        }
+        Found f;
+        f.id = id;
+        f.firstPos = pos;
+        f.anchorTitle = title;
+        found.push_back(f);
+    };
 
     size_t pos = 0;
     while ((pos = html.find("href=\"/work/", pos)) != std::string::npos) {
@@ -344,44 +418,48 @@ void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &w
         size_t anchorStart = html.rfind('<', pos);
         std::string text =
             anchorStart == std::string::npos ? std::string() : anchorText(html, anchorStart, 300);
-
-        size_t existing = found.size();
-        for (size_t i = 0; i < found.size(); i++) {
-            if (found[i].id == id) {
-                existing = i;
-                break;
-            }
-        }
-        if (existing == found.size()) {
-            Found f;
-            f.id = id;
-            f.firstPos = pos;
-            f.anchorTitle = text;
-            found.push_back(f);
-        } else if (text.size() > found[existing].anchorTitle.size()) {
-            found[existing].anchorTitle = text;
-        }
+        addId(id, anchorStart == std::string::npos ? pos : anchorStart, text);
         pos = idEnd;
     }
 
+    const char *idMarkers[] = {"data-work-id=\"", "id=\"work-"};
+    for (size_t m = 0; m < sizeof(idMarkers) / sizeof(idMarkers[0]); m++) {
+        std::string marker = idMarkers[m];
+        size_t p = 0;
+        while ((p = html.find(marker, p)) != std::string::npos) {
+            size_t idStart = p + marker.size();
+            size_t idEnd = idStart;
+            while (idEnd < html.size() && html[idEnd] >= '0' && html[idEnd] <= '9') idEnd++;
+            if (idEnd == idStart) {
+                p = idStart;
+                continue;
+            }
+            addId(html.substr(idStart, idEnd - idStart), p, "");
+            p = idEnd;
+        }
+    }
+
+    std::stable_sort(found.begin(), found.end(), [](const Found &a, const Found &b) {
+        return a.firstPos < b.firstPos;
+    });
+
     works.reserve(found.size());
     for (size_t i = 0; i < found.size(); i++) {
-        // Cards are in document order, so the next work's first link bounds this card.
+        // Cards are in document order, so the next work's first marker bounds this card.
         size_t windowStart = found[i].firstPos;
-        size_t windowEnd = windowStart + 2000;
-        if (i + 1 < found.size()) windowEnd = found[i + 1].firstPos;
+        size_t windowEnd = (i + 1 < found.size()) ? found[i + 1].firstPos : html.size();
 
         Work w;
         w.id = found[i].id;
 
-        std::string title = divTextByClass(html, windowStart, windowEnd, "workcard-title");
-        if (title.empty()) title = divTextByClass(html, windowStart, windowEnd, "bookcard-title");
+        std::string title = textByClass(html, windowStart, windowEnd, "workcard-title");
+        if (title.empty()) title = textByClass(html, windowStart, windowEnd, "bookcard-title");
         if (title.empty()) title = found[i].anchorTitle;
         if (title.empty()) title = altTitle(html, windowStart, windowEnd);
         w.title = title.empty() ? ("Работа " + w.id) : title;
 
-        std::string authors = divTextByClass(html, windowStart, windowEnd, "workcard-authors");
-        if (authors.empty()) authors = divTextByClass(html, windowStart, windowEnd, "bookcard-authors");
+        std::string authors = textByClass(html, windowStart, windowEnd, "workcard-authors");
+        if (authors.empty()) authors = textByClass(html, windowStart, windowEnd, "bookcard-authors");
         if (authors.empty()) {
             // Desktop: one or more /u/<login>/works links after the cover/title anchor.
             size_t p = windowStart;
@@ -407,6 +485,40 @@ void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &w
     }
 }
 
+// The library page shows books only for an authenticated session.
+//   desktop: /account/logout link in the menu + .bookcard cards
+//   mobile:  the menu logs out with JS (onclick="app.logOff();"), /home/library
+//            redirects to /u/<id>/library, cards are .workcard + data-work-id
+// Anonymous visitors get a public "собери свою библиотеку" page with no cards.
+bool AuthorToday::pageLooksLoggedIn(const HttpResult &page) {
+    const std::string &html = page.body;
+    if (util::contains(html, "/account/logout")) return true;
+    if (util::contains(html, "app.logOff()")) return true;
+    std::vector<Work> works;
+    parseLibraryHtml(html, works);
+    if (!works.empty()) return true;
+    if (util::contains(page.url, "/u/") && util::contains(page.url, "/library")) return true;
+    return false;
+}
+
+// Both layouts put the account name into the page title:
+//   mobile:  "Моя библиотека / Владимир Кочетков"
+//   desktop: "Владимир Кочетков @id30681446 - Библиотека"
+std::string AuthorToday::extractUserName(const std::string &html) {
+    size_t open = util::findCI(html, "<title>");
+    if (open == std::string::npos) return "";
+    size_t close = html.find("</title>", open);
+    if (close == std::string::npos) return "";
+    std::string title =
+        util::collapseSpaces(util::stripTags(html.substr(open + 7, close - open - 7)));
+
+    size_t slash = title.rfind(" / ");
+    if (slash != std::string::npos) return util::trim(title.substr(slash + 3));
+    size_t at = title.find(" @id");
+    if (at != std::string::npos) return util::trim(title.substr(0, at));
+    return "";
+}
+
 std::string AuthorToday::downloadUrl(const std::string &id, const std::string &format,
                                      const std::string &title) {
     std::string slug = "at-b" + id;
@@ -427,18 +539,23 @@ bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool 
         loadCachedLibrary(works);
         return false;
     }
-    if (!pageLooksLoggedIn(page.body)) {
+    if (!pageLooksLoggedIn(page)) {
+        markAuthenticated(false);
         err = "Нужно войти в аккаунт author.today";
+        log("library: not logged in (" + page.url + ")");
         loadCachedLibrary(works);
         return false;
     }
+    markAuthenticated(true);
     util::writeFile(cfg_.libraryHtmlPath(), page.body);
 
     std::vector<Work> parsed;
     parseLibraryHtml(page.body, parsed);
 
     if (parsed.empty()) {
-        err = "В списке библиотеки не найдено книг";
+        err = "В списке библиотеки нет книг (или сайт снова сменил разметку — "
+              "пришлите system/author.today/library.html)";
+        log("library: page parsed to 0 works, html saved");
         loadCachedLibrary(works);
         return false;
     }
@@ -560,11 +677,45 @@ bool AuthorToday::storeDownload(const std::string &tempPath, const std::string &
     return true;
 }
 
+// The site answers 200 with an empty body instead of a book when the work may only be
+// read on the site (subscription) or was never purchased: there is no error page to
+// parse, so the work page is asked for its own verdict.
+std::string AuthorToday::noFileReason(const std::string &id) {
+    HttpResult page = http_.get(std::string(kBase) + "/work/" + id);
+    if (!page.ok()) return "Сайт не отдал файл — попробуйте ещё раз";
+    // <buy-button params='{"price":…,"allowDownloads":false,"isPurchased":false,…}'>
+    std::string params = page.body;
+    size_t button = page.body.find("buy-button");
+    if (button != std::string::npos) {
+        size_t quote = page.body.find("params='", button);
+        size_t quoteEnd = quote == std::string::npos ? std::string::npos
+                                                     : page.body.find('\'', quote + 8);
+        if (quoteEnd != std::string::npos) params = page.body.substr(quote + 8, quoteEnd - quote - 8);
+    }
+    bool allow = true;
+    bool purchased = false;
+    jsonBoolField(params, "allowDownloads", allow);
+    jsonBoolField(params, "isPurchased", purchased);
+    log(std::string("download reason: allowDownloads=") + (allow ? "true" : "false") +
+        " isPurchased=" + (purchased ? "true" : "false"));
+    if (!allow) {
+        onlineOnly_ = true;  // the library will offer the built-in reader
+        if (purchased) {
+            return "Сайт не даёт скачать эту книгу: скачивание отключил автор (доступно только "
+                   "чтение на сайте)";
+        }
+        return "Сайт не даёт скачать эту книгу: она не куплена на этом аккаунте и доступна "
+               "только для чтения на сайте";
+    }
+    return "Сайт не отдал файл — попробуйте ещё раз";
+}
+
 bool AuthorToday::download(const Work &work, const std::string &format, std::string &savedPath,
                            std::string &err, const ProgressFn &progress) {
     std::string url = downloadUrl(work.id, format, work.title);
     std::string temp = cfg_.home + "/download.tmp";
     remove(temp.c_str());
+    onlineOnly_ = false;
 
     log("download " + work.id + " (" + format + ")");
     HttpResult result = http_.download(url, temp, progress);
@@ -572,6 +723,12 @@ bool AuthorToday::download(const Work &work, const std::string &format, std::str
         err = result.error.empty() ? "HTTP " + std::to_string(result.status) : result.error;
         remove(temp.c_str());
         log("download failed: " + err);
+        return false;
+    }
+    if (result.downloaded == 0) {
+        remove(temp.c_str());
+        err = noFileReason(work.id);
+        log("download: empty body -> " + err);
         return false;
     }
     if (!storeDownload(temp, work.id, work.title, format, result.fileName, savedPath, err)) return false;
@@ -634,5 +791,96 @@ bool AuthorToday::resolveWorkId(const std::string &id, Work &out, std::string &e
         }
     }
     if (out.title.empty()) out.title = "Работа " + id;
+    return true;
+}
+
+// ------------------------------------------------------------- online reading
+
+bool AuthorToday::fetchReaderBook(const std::string &workId, ReaderBook &book, std::string &err) {
+    HttpResult page = http_.get(std::string(kBase) + "/reader/" + workId);
+    if (!page.ok()) {
+        err = page.error.empty() ? ("HTTP " + std::to_string(page.status)) : page.error;
+        log("reader page: " + err);
+        return false;
+    }
+    util::writeFile(cfg_.file("reader.html"), page.body);  // kept for debugging, like library.html
+
+    if (!reader::parseBookPage(page.body, book)) {
+        err = "Сайт не отдал оглавление: похоже, книга недоступна для чтения этому аккаунту";
+        log("reader: no chapter list (" + page.url + ")");
+        return false;
+    }
+    book.workId = workId;
+    if (book.userId.empty()) {
+        err = "Сайт не прислал идентификатор пользователя — без него текст главы не расшифровать";
+        log("reader: no userId on the page");
+        return false;
+    }
+    log("reader: " + workId + ", chapters=" + std::to_string(book.chapters.size()) +
+        ", userId=" + book.userId);
+    return true;
+}
+
+bool AuthorToday::fetchReaderChapter(const ReaderBook &book, const std::string &chapterId,
+                                     std::string &text, std::string &err) {
+    text.clear();
+    std::string cachePath = cfg_.chapterPath(book.workId, chapterId);
+    if (util::readFile(cachePath, text) && !text.empty()) {
+        log("chapter " + chapterId + ": from cache");
+        return true;
+    }
+
+    HttpResult response = http_.get(std::string(kBase) + "/reader/" + book.workId +
+                                    "/chapter?id=" + chapterId);
+    if (!response.ok()) {
+        err = response.error.empty() ? ("HTTP " + std::to_string(response.status)) : response.error;
+        log("chapter " + chapterId + ": " + err);
+        return false;
+    }
+
+    bool successful = false;
+    if (!jsonBoolField(response.body, "isSuccessful", successful) || !successful) {
+        err = readerAccessMessage(reader::firstMessage(response.body));
+        log("chapter " + chapterId + ": " + err);
+        return false;
+    }
+    if (response.readerSecret.empty()) {
+        err = "Сайт не прислал ключ для текста главы";
+        log("chapter " + chapterId + ": no Reader-Secret header");
+        return false;
+    }
+
+    std::string html = reader::decodeChapter(response.body, response.readerSecret, book.userId);
+    text = reader::htmlToText(html);
+    if (text.empty()) {
+        err = "Сайт прислал пустую главу";
+        log("chapter " + chapterId + ": empty text after decoding");
+        return false;
+    }
+
+    util::makeDirs(cfg_.chaptersDir());
+    util::writeFile(cachePath, text);
+    log("chapter " + chapterId + ": " + std::to_string(text.size()) + " bytes, cached");
+    return true;
+}
+
+// The site's own reader posts wId/cId/wp/cp/sId to its stats service; doing the same
+// keeps the browser position in sync with what was read on the reader.
+bool AuthorToday::reportReadingProgress(const ReaderBook &book, const std::string &chapterId,
+                                        double chapterPercent, double workPercent) {
+    if (book.sessionId.empty() || book.workId.empty() || chapterId.empty()) return false;
+    char percents[96];
+    snprintf(percents, sizeof(percents), "&wp=%.2f&cp=%.2f", workPercent, chapterPercent);
+    std::string url = std::string(kBase) + "/st/v1/reader/update-progress?wId=" + book.workId +
+                      "&cId=" + chapterId + percents + "&sId=" + util::urlEncode(book.sessionId) +
+                      "&aa=false";
+    HttpResult result = http_.post(url, "", 20);
+    if (!result.ok()) {
+        log("reader progress: " + (result.error.empty() ? "HTTP " + std::to_string(result.status)
+                                                        : result.error));
+        return false;
+    }
+    log("reader progress: chapter " + chapterId + " " + std::to_string((int)chapterPercent) +
+        "%, book " + std::to_string((int)workPercent) + "%");
     return true;
 }

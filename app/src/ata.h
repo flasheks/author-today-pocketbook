@@ -6,6 +6,7 @@
 
 #include "config.h"
 #include "http.h"
+#include "reader.h"
 
 struct Work {
     std::string id;
@@ -20,6 +21,7 @@ public:
     static const char *baseUrl();
 
     void setup(const Config &cfg);
+    // True when a session was established in this run or a cookie jar is on disk.
     bool hasCookies() const;
 
     // Returns true when the session is active afterwards.
@@ -38,6 +40,10 @@ public:
 
     // Pure helpers, exposed so they can be tested on a normal PC.
     static void parseLibraryHtml(const std::string &html, std::vector<Work> &works);
+    // Session detection for a fetched /home/library page (URL + markup).
+    static bool pageLooksLoggedIn(const HttpResult &page);
+    // "Моя библиотека / Имя Фамилия" (mobile) or "Имя @id1 - Библиотека" (desktop).
+    static std::string extractUserName(const std::string &html);
     static std::string downloadUrl(const std::string &id, const std::string &format,
                                    const std::string &title);
     static std::string booksFileName(const std::string &id, const std::string &title,
@@ -54,6 +60,23 @@ public:
     bool download(const Work &work, const std::string &format, std::string &savedPath,
                   std::string &err, const ProgressFn &progress);
 
+    // True when the last download() was refused because the site only allows
+    // reading the work online (the author disabled downloading) - the library then
+    // offers the built-in reader instead.
+    bool lastDownloadNeedsOnline() const { return onlineOnly_; }
+
+    // Online reading through the site's own reader:
+    //   GET /reader/<workId>            -> chapter list, title, user id
+    //   GET /reader/<workId>/chapter?id -> obfuscated chapter text (decoded here)
+    // Chapter text is cached on disk, so a chapter already read works offline.
+    bool fetchReaderBook(const std::string &workId, ReaderBook &book, std::string &err);
+    bool fetchReaderChapter(const ReaderBook &book, const std::string &chapterId,
+                            std::string &text, std::string &err);
+    // Reports the position to the site's stats service (POST /st/v1/reader/update-progress)
+    // so the browser continues from the same place. Best effort, no UI.
+    bool reportReadingProgress(const ReaderBook &book, const std::string &chapterId,
+                               double chapterPercent, double workPercent);
+
     // For the "add by id" flow: fetches the work page and fills title/author.
     bool resolveWorkId(const std::string &id, Work &out, std::string &err);
 
@@ -66,8 +89,13 @@ private:
     Config cfg_;
     Http http_;
     std::string lastError_;
+    bool authenticated_ = false;   // a session cookie is in the handle right now
+    bool onlineOnly_ = false;      // last download refusal was "reading only"
 
     std::string absolute(const std::string &path) const;
     void log(const std::string &line) const;
     void rememberDownload(const std::string &id, const std::string &path) const;
+    void markAuthenticated(bool value);
+    // Empty body instead of a book: asks the work page why (subscription, no purchase).
+    std::string noFileReason(const std::string &id);
 };

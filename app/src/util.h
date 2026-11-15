@@ -18,6 +18,16 @@ std::string htmlUnescape(const std::string &s);
 std::string stripTags(const std::string &s);
 std::string collapseSpaces(const std::string &s);
 
+// JSON / JS string literals. `quote` is the index of the opening quote; the
+// content is decoded to UTF-8 and `endQuote` (optional) receives the index of the
+// closing quote. jsonStringUnits keeps UTF-16 code units instead: author.today
+// obfuscates chapter text per UTF-16 unit (charCodeAt in the site's JS), so
+// decoding has to work on units, not on UTF-8 bytes.
+std::string jsonString(const std::string &s, size_t quote, size_t *endQuote = nullptr);
+std::vector<unsigned> jsonStringUnits(const std::string &s, size_t quote,
+                                      size_t *endQuote = nullptr);
+std::string utf16ToUtf8(const std::vector<unsigned> &units);
+
 // Filesystem / encoding helpers.
 std::string slugify(const std::string &s, size_t maxLen = 80);
 std::string urlEncode(const std::string &s);

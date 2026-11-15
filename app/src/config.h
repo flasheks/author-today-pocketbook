@@ -23,4 +23,8 @@ struct Config {
     std::string libraryHtmlPath() const;
     std::string downloadedPath() const;
     std::string debugLogPath() const;
+    // Online reading: last position per work, and cached chapter text.
+    std::string readingPath() const;
+    std::string chaptersDir() const;
+    std::string chapterPath(const std::string &workId, const std::string &chapterId) const;
 };

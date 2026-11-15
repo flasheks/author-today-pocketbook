@@ -16,11 +16,12 @@
 #include "ata.h"
 #include "config.h"
 #include "paging.h"
+#include "reader.h"
 #include "util.h"
 
 namespace {
 
-enum Screen { SC_HOME, SC_LOGIN, SC_LIBRARY, SC_SETTINGS, SC_DIAG };
+enum Screen { SC_HOME, SC_LOGIN, SC_LIBRARY, SC_SETTINGS, SC_DIAG, SC_READER, SC_CHAPTERS };
 
 enum Action {
     A_NONE = 0,
@@ -43,7 +44,13 @@ enum Action {
     A_TO_DIAG,
     A_NET_CHECK,
     A_LOGOUT,
-    A_WORK_BASE = 1000
+    A_READ_PREV,
+    A_READ_NEXT,
+    A_READ_TOC,
+    A_READ_BACK,
+    A_TOC_BACK,
+    A_WORK_BASE = 1000,
+    A_TOC_BASE = 2000
 };
 
 struct Hit {
@@ -72,6 +79,16 @@ struct AppState {
     ifont *fontBig = nullptr;
     ifont *fontText = nullptr;
     ifont *fontSmall = nullptr;
+
+    // Online reader state (the site's reader, see reader.h).
+    ReaderBook rBook;
+    std::string rText;              // current chapter as plain text
+    std::vector<reader::TextLine> rLines;  // wrapped lines (with paragraph marks)
+    std::vector<size_t> rPages;     // start line of every page
+    size_t rChapter = 0;
+    size_t rPage = 0;
+    int tocPage = 0;
+    ifont *fontReader = nullptr;
 };
 
 AppState g;
@@ -82,6 +99,7 @@ const int MARGIN = 40;
 
 void refresh();
 void onIdTyped(char *value);
+void openReader(const Work &work);
 
 // Device-side trace: the only way to debug a launch on the reader is a file on
 // the user partition, read later over USB.
@@ -99,6 +117,16 @@ void appLog(const std::string &line) {
 
 ifont *openFontSafe(const char *name, int size) {
     ifont *font = OpenFont(name, size, 1);
+    if (!font) font = OpenFont(DEFAULTFONT, size, 1);
+    return font;
+}
+
+// Reader text: 44 px with 1.2 line spacing (OpenFontEx sets the line height), so the
+// page stays airy without losing lines.
+ifont *openReaderFont() {
+    const int size = 44;
+    const int lineHeight = (size * 12 + 5) / 10;  // 1.2 em, rounded
+    ifont *font = OpenFontEx(DEFAULTFONT, size, lineHeight, 1);
     if (!font) font = OpenFont(DEFAULTFONT, size, 1);
     return font;
 }
@@ -236,7 +264,16 @@ void downloadWork(size_t index) {
     std::string err;
     if (!g.ata.download(work, g.cfg.format, path, err, progress)) {
         appLog("download failed #" + work.id + ": " + err);
+        bool onlineOnly = g.ata.lastDownloadNeedsOnline();
         refresh();
+        if (onlineOnly && g.ata.hasCookies()) {
+            // The author disabled downloading but the text is readable in the site's
+            // reader - offer it right here instead of sending the reader to a browser.
+            int choice = DialogSynchro(ICON_QUESTION, "Только онлайн", err.c_str(), "Читать здесь",
+                                       "Позже", nullptr);
+            if (choice == 1) openReader(work);
+            return;
+        }
         Message(ICON_ERROR, "Скачивание", err.c_str(), 9000);
         return;
     }
@@ -287,6 +324,10 @@ void doLogin() {
         Message(ICON_WARNING, "Вход", "Введите логин (e-mail)", 4000);
         return;
     }
+    if (g.passField.empty()) {
+        Message(ICON_WARNING, "Вход", "Введите пароль", 4000);
+        return;
+    }
     if (!ensureNetwork(true)) {
         refresh();
         return;
@@ -333,6 +374,261 @@ void addById(const std::string &rawId) {
     }
     g.works.push_back(work);
     downloadWork(g.works.size() - 1);
+}
+
+// ---------------------------------------------------------------- online reader
+//
+// Works the author did not allow to download are read through the site's own
+// reader: /reader/<workId> gives the chapter list, /reader/<workId>/chapter?id=
+// gives the text (obfuscated, see reader.cpp). Everything below is UI + layout.
+
+const int READER_TOP = 78;    // first text line, below the title line
+const int READER_FOOT = 66;   // bottom strip: chapter title + page counters
+
+int readerLineHeight() {
+    if (!g.fontReader) return 53;
+    int h = g.fontReader->linespacing;
+    return h > 0 ? h : g.fontReader->height + 8;
+}
+
+// First-line indent of a paragraph (1.5 characters of the reader font).
+int readerIndent() {
+    if (!g.fontReader || g.fontReader->size <= 0) return 60;
+    return g.fontReader->size * 3 / 2;
+}
+
+int readerLinesPerPage() {
+    int available = (footerTop() - READER_FOOT) - READER_TOP;
+    int perPage = available / readerLineHeight();
+    return perPage > 0 ? perPage : 1;
+}
+
+// Rows of the chapter list (same layout as the library list, but a lower row).
+int tocRowsPerPage() { return ui::rowsPerPage(footerTop() - 130 - 140, 110); }
+
+// Where we are inside the current chapter, percent (0..100). The site uses the same
+// unit (chapterProgress in the reader page), so both sides can continue from it.
+double readerChapterPercent() {
+    if (g.rLines.empty() || g.rPages.empty()) return 0;
+    double lines = (double)g.rLines.size();
+    double at = (double)g.rPages[g.rPage];
+    if (lines <= 0) return 0;
+    double percent = at / lines * 100.0;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    return percent;
+}
+
+size_t readerPageFromPercent(double percent) {
+    if (g.rPages.size() <= 1) return 0;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    size_t index = (size_t)(percent / 100.0 * (double)g.rPages.size());
+    if (index >= g.rPages.size()) index = g.rPages.size() - 1;
+    return index;
+}
+
+// Saves chapter + page + percent + page count. The page restores exactly when the
+// layout did not change (same font, same orientation - checked by the page count);
+// the percent survives everything else and is what the site knows.
+void saveReadingPosition() {
+    if (g.rBook.workId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
+    std::string chapterId = g.rBook.chapters[g.rChapter].id;
+    char percent[32];
+    snprintf(percent, sizeof(percent), "%.2f", readerChapterPercent());
+
+    std::string data;
+    std::string existing;
+    if (util::readFile(g.cfg.readingPath(), existing)) {
+        std::vector<std::string> lines = util::splitLines(existing);
+        for (size_t i = 0; i < lines.size(); i++) {
+            size_t tab = lines[i].find('\t');
+            if (tab == std::string::npos) continue;
+            if (lines[i].substr(0, tab) == g.rBook.workId) continue;  // replaced below
+            if (!lines[i].empty()) data += lines[i] + "\n";
+        }
+    }
+    data += g.rBook.workId + "\t" + chapterId + "\t" + std::to_string(g.rPage) + "\t" +
+            percent + "\t" + std::to_string(g.rPages.size()) + "\n";
+    util::writeFile(g.cfg.readingPath(), data);
+}
+
+struct SavedPosition {
+    std::string chapterId;
+    int page = 0;
+    double percent = -1;   // -1 when the file has the old three-field format
+    int totalPages = 0;    // 0 when unknown
+};
+
+bool loadReadingPosition(const std::string &workId, SavedPosition &saved) {
+    std::string data;
+    if (!util::readFile(g.cfg.readingPath(), data)) return false;
+    std::vector<std::string> lines = util::splitLines(data);
+    for (size_t i = 0; i < lines.size(); i++) {
+        size_t t1 = lines[i].find('\t');
+        if (t1 == std::string::npos) continue;
+        if (lines[i].substr(0, t1) != workId) continue;
+        size_t t2 = lines[i].find('\t', t1 + 1);
+        if (t2 == std::string::npos) continue;
+        saved.chapterId = lines[i].substr(t1 + 1, t2 - t1 - 1);
+        size_t t3 = lines[i].find('\t', t2 + 1);
+        saved.page = std::atoi(
+            lines[i].substr(t2 + 1, t3 == std::string::npos ? std::string::npos : t3 - t2 - 1).c_str());
+        if (t3 == std::string::npos) return true;
+        size_t t4 = lines[i].find('\t', t3 + 1);
+        saved.percent = std::atof(
+            lines[i].substr(t3 + 1, t4 == std::string::npos ? std::string::npos : t4 - t3 - 1).c_str());
+        if (t4 != std::string::npos) saved.totalPages = std::atoi(lines[i].substr(t4 + 1).c_str());
+        return true;
+    }
+    return false;
+}
+
+// Wraps the chapter text for the current font/screen and splits it into pages.
+void relayoutReader() {
+    if (!g.fontReader) return;
+    SetFont(g.fontReader, BLACK);
+    reader::MeasureFn measure = [](const std::string &s) { return StringWidth(s.c_str()); };
+    g.rLines = reader::wrapText(g.rText, g.width - 2 * MARGIN, readerIndent(), measure);
+    g.rPages = reader::paginate(g.rLines, readerLinesPerPage());
+    if (g.rPage >= g.rPages.size()) g.rPage = g.rPages.size() - 1;
+}
+
+// Tells the site where we are (best effort, no UI): the browser then continues from
+// the same place. Only on chapter changes and when leaving the reader - a page turn
+// must stay instant, so it never waits for the network.
+void reportReadingProgress() {
+    if (g.rBook.sessionId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
+    double chapterPercent = readerChapterPercent();
+
+    double total = 0;
+    double before = 0;
+    for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
+        double length = g.rBook.chapters[i].textLength > 0 ? (double)g.rBook.chapters[i].textLength
+                                                           : 1.0;
+        total += length;
+        if (i < g.rChapter) before += length;
+    }
+    double current = g.rBook.chapters[g.rChapter].textLength > 0
+                         ? (double)g.rBook.chapters[g.rChapter].textLength
+                         : 1.0;
+    double workPercent = total > 0 ? (before + current * chapterPercent / 100.0) / total * 100.0
+                                   : 0.0;
+    if (g.ata.reportReadingProgress(g.rBook, g.rBook.chapters[g.rChapter].id, chapterPercent,
+                                    workPercent)) {
+        appLog("reader: progress reported");
+    }
+}
+
+// Fetches (or takes from the disk cache) one chapter and lays it out. `chapterPercent`
+// is the position inside the chapter (0..100), like the site's chapterProgress;
+// `pageHint` is used only when the layout is unchanged (`pageHintTotal` matches).
+bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
+                       int pageHintTotal = -1) {
+    if (index >= g.rBook.chapters.size()) return false;
+    const std::string title = g.rBook.chapters[index].title;
+    showBusy("Глава", title.empty() ? ("№" + std::to_string(index + 1)) : title);
+    std::string text;
+    std::string err;
+    if (!g.ata.fetchReaderChapter(g.rBook, g.rBook.chapters[index].id, text, err)) {
+        refresh();
+        Message(ICON_ERROR, "Чтение", err.c_str(), 9000);
+        return false;
+    }
+    g.rChapter = index;
+    g.rText = text;
+    g.rPage = 0;
+    relayoutReader();
+    g.rPage = readerPageFromPercent(chapterPercent);
+    bool sameLayout = pageHintTotal <= 0 || (size_t)pageHintTotal == g.rPages.size();
+    if (pageHint >= 0 && sameLayout && (size_t)pageHint < g.rPages.size()) {
+        g.rPage = (size_t)pageHint;
+    }
+    saveReadingPosition();
+    return true;
+}
+
+void openReader(const Work &work) {
+    if (!ensureNetwork(true)) {
+        refresh();
+        return;
+    }
+    showBusy("Онлайн-чтение", work.title.empty() ? work.id : work.title);
+    ReaderBook book;
+    std::string err;
+    if (!g.ata.fetchReaderBook(work.id, book, err)) {
+        refresh();
+        Message(ICON_ERROR, "Онлайн-чтение", err.c_str(), 9000);
+        return;
+    }
+    if (book.title.empty()) book.title = work.title;
+    if (book.author.empty()) book.author = work.author;
+    g.rBook = book;
+    g.rText.clear();
+    g.rLines.clear();
+    g.rPages.clear();
+    g.rPage = 0;
+    g.tocPage = 0;
+
+    // The site remembers the exact place (chapterId + chapterProgress); our own
+    // reading.tsv is even more precise and wins when it has a real record.
+    size_t chapter = g.rBook.startIndex();
+    double percent = g.rBook.startProgress;
+    int pageHint = -1;
+    int pageHintTotal = -1;
+    SavedPosition saved;
+    if (loadReadingPosition(work.id, saved)) {
+        for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
+            if (g.rBook.chapters[i].id == saved.chapterId) {
+                chapter = i;
+                percent = saved.percent >= 0 ? saved.percent : 0;
+                pageHint = saved.page;
+                pageHintTotal = saved.totalPages;
+                break;
+            }
+        }
+    }
+    if (!loadReaderChapter(chapter, percent, pageHint, pageHintTotal)) return;
+    g.screen = SC_READER;
+    refresh();
+}
+
+void readerNextPage() {
+    if (g.rPages.empty()) return;
+    if (g.rPage + 1 < g.rPages.size()) {
+        g.rPage++;
+        saveReadingPosition();
+        refresh();
+        return;
+    }
+    if (g.rChapter + 1 < g.rBook.chapters.size()) {
+        reportReadingProgress();
+        if (loadReaderChapter(g.rChapter + 1, 0)) {
+            g.screen = SC_READER;
+            refresh();
+        }
+        return;
+    }
+    Message(ICON_INFORMATION, "Чтение", "Это последняя глава книги", 4000);
+}
+
+void readerPrevPage() {
+    if (g.rPages.empty()) return;
+    if (g.rPage > 0) {
+        g.rPage--;
+        saveReadingPosition();
+        refresh();
+        return;
+    }
+    if (g.rChapter > 0) {
+        reportReadingProgress();
+        if (loadReaderChapter(g.rChapter - 1, 100)) {  // last page of that chapter
+            g.screen = SC_READER;
+            refresh();
+        }
+        return;
+    }
+    Message(ICON_INFORMATION, "Чтение", "Это начало книги", 4000);
 }
 
 // ---------------------------------------------------------------- editors
@@ -490,6 +786,146 @@ void drawLibrary() {
     button(MARGIN + navW + 20, navY, navW, 90, "Следующая ▶", A_PAGE_NEXT, false);
 }
 
+void drawChapterList() {
+    int listTop = 140;
+    int perPage = tocRowsPerPage();
+    int pages = ui::pageCount((int)g.rBook.chapters.size(), perPage);
+    g.tocPage = ui::clampPage(g.tocPage, pages);
+
+    header("Оглавление", std::to_string(g.tocPage + 1) + "/" + std::to_string(pages));
+
+    int first = ui::firstIndex(g.tocPage, perPage);
+    int y = listTop;
+    int rowH = 110;
+    for (int i = 0; i < perPage; i++) {
+        int index = first + i;
+        if (index >= (int)g.rBook.chapters.size()) break;
+        const ReaderChapter &ch = g.rBook.chapters[index];
+        bool current = (size_t)index == g.rChapter;
+        if (current) FillArea(MARGIN, y + 4, g.width - 2 * MARGIN, rowH - 8, 0xEEEEEE);
+        std::string label = std::to_string(index + 1) + ". " + ch.title;
+        text(MARGIN + 10, y, g.width - 2 * MARGIN - 20, rowH, label, g.fontText, BLACK,
+             ALIGN_LEFT | VALIGN_MIDDLE);
+        addHit(MARGIN, y, g.width - 2 * MARGIN, rowH, A_TOC_BASE + index);
+        DrawLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
+        y += rowH;
+    }
+
+    int fy = footerTop();
+    int navY = fy - 130;
+    int navW = (g.width - 2 * MARGIN - 20) / 2;
+    button(MARGIN, navY, navW, 90, "◀ Назад", A_TOC_BACK, false);
+    button(MARGIN + navW + 20, navY, navW, 90, "Далее ▶", A_PAGE_NEXT, false);
+    button(MARGIN, fy, g.width - 2 * MARGIN, 100, "К тексту", A_TOC_BACK, true);
+}
+
+// Draws one line of book text. Justified lines are stretched by widening the spaces
+// so the right edge is even; the last line of a paragraph keeps natural spacing.
+void drawBodyLine(int x, int y, int width, int lineH, const std::string &line, bool justify) {
+    if (!g.fontReader || line.empty()) return;
+    SetFont(g.fontReader, BLACK);
+    if (!justify) {
+        text(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
+        return;
+    }
+
+    std::vector<std::string> words;
+    std::string word;
+    for (size_t i = 0; i <= line.size(); i++) {
+        if (i == line.size() || line[i] == ' ') {
+            if (!word.empty()) {
+                words.push_back(word);
+                word.clear();
+            }
+        } else {
+            word += line[i];
+        }
+    }
+    if (words.size() < 2) {
+        text(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
+        return;
+    }
+
+    int sum = 0;
+    for (size_t i = 0; i < words.size(); i++) sum += StringWidth(words[i].c_str());
+    int space = StringWidth(" ");
+    int natural = sum + (int)(words.size() - 1) * space;
+    int extra = width - natural;
+    // Nothing to stretch (line already full) or the measurement is odd: leave as is.
+    if (extra <= 0 || natural <= 0) {
+        text(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
+        return;
+    }
+
+    int gap = space + extra / (int)(words.size() - 1);
+    int cursor = x;
+    for (size_t i = 0; i < words.size(); i++) {
+        int wordWidth = StringWidth(words[i].c_str());
+        text(cursor, y, wordWidth + gap, lineH, words[i], g.fontReader, BLACK,
+             ALIGN_LEFT | VALIGN_TOP);
+        cursor += wordWidth + gap;
+    }
+}
+
+void drawReader() {
+    const std::string chapterTitle = g.rChapter < g.rBook.chapters.size()
+                                         ? g.rBook.chapters[g.rChapter].title
+                                         : std::string();
+    const std::string pageLabel =
+        g.rPages.empty()
+            ? std::string()
+            : ("стр. " + std::to_string(g.rPage + 1) + "/" + std::to_string(g.rPages.size()));
+    const std::string chapterLabel = "гл. " + std::to_string(g.rChapter + 1) + "/" +
+                                     std::to_string((int)g.rBook.chapters.size());
+
+    // Header keeps only the book title; chapter and page counters moved to the bottom.
+    text(MARGIN, 14, g.width - 2 * MARGIN, 46, g.rBook.title, g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawLine(MARGIN, 66, g.width - MARGIN, 66, LGRAY);
+
+    int lineH = readerLineHeight();
+    int width = g.width - 2 * MARGIN;
+    int indent = readerIndent();
+    size_t start = g.rPages.empty() ? 0 : g.rPages[g.rPage];
+    int perPage = readerLinesPerPage();
+    int y = READER_TOP;
+    for (int i = 0; i < perPage; i++) {
+        size_t index = start + (size_t)i;
+        if (index >= g.rLines.size()) break;
+        const reader::TextLine &line = g.rLines[index];
+        int x = MARGIN + (line.paragraphStart ? indent : 0);
+        int avail = width - (line.paragraphStart ? indent : 0);
+        bool lastOfParagraph = (index + 1 >= g.rLines.size()) || g.rLines[index + 1].paragraphStart;
+        drawBodyLine(x, y, avail, lineH, line.text, !lastOfParagraph);
+        y += lineH;
+    }
+
+    // Bottom strip: chapter title on the left, "гл. N/M · стр. X/Y" on the right.
+    int barTop = footerTop() - READER_FOOT;
+    DrawLine(MARGIN, barTop, g.width - MARGIN, barTop, LGRAY);
+    int rightWidth = 320;
+    int leftWidth = width - rightWidth - 10;
+    if (leftWidth > 0) {
+        text(MARGIN, barTop + 6, leftWidth, READER_FOOT - 12, chapterTitle, g.fontSmall, BLACK,
+             ALIGN_LEFT | VALIGN_MIDDLE);
+    }
+    std::string right = chapterLabel;
+    if (!pageLabel.empty()) right += "  ·  " + pageLabel;
+    text(MARGIN + width - rightWidth, barTop + 6, rightWidth, READER_FOOT - 12, right,
+         g.fontSmall, DGRAY, ALIGN_RIGHT | VALIGN_MIDDLE);
+
+    // The whole text column turns pages by tapping its left/right side.
+    int fy = footerTop();
+    addHit(MARGIN, READER_TOP, width / 2, barTop - READER_TOP, A_READ_PREV);
+    addHit(MARGIN + width / 2, READER_TOP, width - width / 2, barTop - READER_TOP, A_READ_NEXT);
+
+    int bw = (g.width - 2 * MARGIN - 3 * 16) / 4;
+    button(MARGIN, fy, bw, 100, "◀", A_READ_PREV, false);
+    button(MARGIN + bw + 16, fy, bw, 100, "Оглавление", A_READ_TOC, false);
+    button(MARGIN + 2 * (bw + 16), fy, bw, 100, "▶", A_READ_NEXT, true);
+    button(MARGIN + 3 * (bw + 16), fy, bw, 100, "Библиотека", A_READ_BACK, false);
+}
+
 void drawSettings() {
     header("Настройки", "");
     int y = 170;
@@ -570,6 +1006,8 @@ void refresh() {
         case SC_LIBRARY: drawLibrary(); break;
         case SC_SETTINGS: drawSettings(); break;
         case SC_DIAG: drawDiag(); break;
+        case SC_READER: drawReader(); break;
+        case SC_CHAPTERS: drawChapterList(); break;
     }
     FullUpdate();
 }
@@ -597,7 +1035,26 @@ void onTouch(int x, int y) {
     int action = hitTest(x, y);
     appLog("touch " + std::to_string(x) + "," + std::to_string(y) + " -> " +
            std::to_string(action));
-    if (action == A_NONE) return;
+    if (action == A_NONE) {
+        // A resumed app or a dialog can leave the hit map older than the visible screen
+        // (the app is not restarted, only shown again). Repaint and retry once instead
+        // of eating the tap: this is what used to make every button "dead" until a
+        // redraw happened.
+        refresh();
+        action = hitTest(x, y);
+        appLog("retry -> " + std::to_string(action));
+        if (action == A_NONE) return;
+    }
+
+    if (action >= A_TOC_BASE) {
+        size_t index = (size_t)(action - A_TOC_BASE);
+        if (index >= g.rBook.chapters.size()) return;
+        reportReadingProgress();  // leaving the current chapter
+        if (!loadReaderChapter(index, 0)) return;
+        g.screen = SC_READER;
+        refresh();
+        return;
+    }
 
     if (action >= A_WORK_BASE) {
         size_t index = (size_t)(action - A_WORK_BASE);
@@ -612,6 +1069,22 @@ void onTouch(int x, int y) {
     }
 
     switch (action) {
+        case A_READ_PREV: readerPrevPage(); break;
+        case A_READ_NEXT: readerNextPage(); break;
+        case A_READ_TOC:
+            g.tocPage = (int)(g.rChapter / (size_t)tocRowsPerPage());
+            g.screen = SC_CHAPTERS;
+            refresh();
+            break;
+        case A_TOC_BACK:
+            g.screen = SC_READER;
+            refresh();
+            break;
+        case A_READ_BACK:
+            reportReadingProgress();  // leaving the reader
+            g.screen = g.works.empty() ? SC_HOME : SC_LIBRARY;
+            refresh();
+            break;
         case A_TO_LOGIN: {
             // Bring Wi-Fi up while the user types, so "Войти" does not have to wait
             // for the connection dialog. Silent: no dialogs unless it really fails.
@@ -654,11 +1127,19 @@ void onTouch(int x, int y) {
         case A_EDIT_PASS: openEditor("Пароль", g.passField, KBD_PASSWORD, 2); break;
         case A_EDIT_CODE: openEditor("Код с почты", g.codeField, KBD_NORMAL, 3); break;
         case A_PAGE_PREV:
-            if (g.page > 0) g.page--;
+            if (g.screen == SC_CHAPTERS) {
+                if (g.tocPage > 0) g.tocPage--;
+            } else if (g.page > 0) {
+                g.page--;
+            }
             refresh();
             break;
         case A_PAGE_NEXT:
-            g.page++;
+            if (g.screen == SC_CHAPTERS) {
+                g.tocPage++;
+            } else {
+                g.page++;
+            }
             refresh();
             break;
         case A_ADD_BY_ID:
@@ -710,6 +1191,7 @@ int handler(int type, int par1, int par2) {
             g.fontBig = openFontSafe(DEFAULTFONTB, 64);
             g.fontText = openFontSafe(DEFAULTFONT, 40);
             g.fontSmall = openFontSafe(DEFAULTFONT, 30);
+            g.fontReader = openReaderFont();
             g.initialized = true;
             g.loginField = g.cfg.login;
             appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +
@@ -736,10 +1218,28 @@ int handler(int type, int par1, int par2) {
             refresh();
             break;
 
+        case EVT_FOREGROUND:
+            // The reader resumes apps instead of restarting them; rebuild the screen
+            // and the hit map so touches match what is on display.
+            appLog("foreground");
+            refresh();
+            break;
+
+        case EVT_BACKGROUND:
+            appLog("background");
+            g.cfg.save();
+            break;
+
         case EVT_ORIENTATION:
             g.width = ScreenWidth();
             g.height = ScreenHeight();
             appLog("orientation " + std::to_string(g.width) + "x" + std::to_string(g.height));
+            // Re-flow the chapter for the new column width, keeping the place in the text.
+            if (g.screen == SC_READER && !g.rLines.empty()) {
+                double percent = readerChapterPercent();
+                relayoutReader();
+                g.rPage = readerPageFromPercent(percent);
+            }
             refresh();
             break;
 
@@ -764,10 +1264,20 @@ int handler(int type, int par1, int par2) {
             if (par1 == IV_KEY_BACK || par1 == IV_KEY_HOME) {
                 if (g.screen == SC_HOME) {
                     CloseApp();
+                } else if (g.screen == SC_READER) {
+                    reportReadingProgress();
+                    g.screen = g.works.empty() ? SC_HOME : SC_LIBRARY;
+                    refresh();
+                } else if (g.screen == SC_CHAPTERS) {
+                    g.screen = SC_READER;
+                    refresh();
                 } else {
                     g.screen = SC_HOME;
                     refresh();
                 }
+            } else if (g.screen == SC_READER) {
+                if (par1 == IV_KEY_PREV) readerPrevPage();
+                else if (par1 == IV_KEY_NEXT) readerNextPage();
             } else if (par1 == IV_KEY_PREV) {
                 if (g.page > 0) g.page--;
                 refresh();

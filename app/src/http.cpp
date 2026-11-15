@@ -5,6 +5,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 
 #include <cstdio>
 #include <cstring>
@@ -46,6 +47,9 @@ size_t readHeader(char *buffer, size_t size, size_t nitems, void *userdata) {
     std::string lower = util::toLowerAscii(line);
     if (util::startsWith(lower, "content-type:")) {
         sink->result->contentType = util::trim(line.substr(13));
+    } else if (util::startsWith(lower, "reader-secret:")) {
+        // The reader answers with the key half for the XOR-protected chapter text.
+        sink->result->readerSecret = util::trim(line.substr(14));
     } else if (util::startsWith(lower, "content-disposition:")) {
         size_t fn = lower.find("filename=");
         if (fn != std::string::npos) {
@@ -88,6 +92,14 @@ void initCurlOnce() {
     }
 }
 
+// Where the request actually ended up after redirects. The library page moved to
+// /u/<id>/library, so the final URL is how the app tells a real session from the
+// public "собери свою библиотеку" page.
+void rememberEffectiveUrl(CURL *c, HttpResult &result) {
+    char *url = nullptr;
+    if (curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &url) == CURLE_OK && url) result.url = url;
+}
+
 // PocketBook's networking is managed by the firmware daemon and the system
 // resolver; the c-ares inside the SDK's libcurl reads /etc/resolv.conf, which on
 // firmware 6.10 may not exist. So we resolve with libc and hand the address to
@@ -116,7 +128,10 @@ std::string friendlyCurlError(CURLcode rc) {
     if (rc == CURLE_COULDNT_CONNECT) return "не удалось подключиться — проверьте Wi-Fi";
     if (rc == CURLE_OPERATION_TIMEDOUT) return "таймаут сети";
     if (rc == CURLE_SSL_CONNECT_ERROR) return "TLS: ошибка соединения";
-    if (rc == CURLE_PEER_FAILED_VERIFICATION) return "TLS: сертификат не проверен (нет CA)";
+    if (rc == CURLE_PEER_FAILED_VERIFICATION)
+        return "TLS: сертификат не проверен — включите «Непроверенный сертификат» в настройках";
+    if (rc == CURLE_SSL_CACERT_BADFILE)
+        return "TLS: прошивка не приняла CA-файл — включите «Непроверенный сертификат» в настройках";
     if (rc == CURLE_SEND_ERROR || rc == CURLE_RECV_ERROR) return "соединение оборвалось";
     return std::string(curl_easy_strerror(rc)) + " (код " + std::to_string((int)rc) + ")";
 }
@@ -128,9 +143,12 @@ Http::Http() {
     curl_ = curl_easy_init();
     userAgent_ = kUserAgentDefault;
 
-    // The SDK's OpenSSL was built with /ebrmain/share/ssl/certs/... as the default CA
-    // location, which firmware 6.10 may not ship. We put our own bundle next to the
-    // app (scripts/prepare_libs.sh + install.ps1) and point curl at it.
+    // The firmware's libcurl is built with a CA store of its own and works with it,
+    // but rejects anything passed through CURLOPT_CAINFO with curl error 77
+    // ("problem with the SSL CA cert"). On devices where the opposite is true (the
+    // SDK's OpenSSL lost its compiled-in path, e.g. the PORTABLE build on 6.10) a
+    // bundle is shipped next to the app; it is only used after a certificate error,
+    // see shouldRetryWithCaFile().
     const char *candidates[] = {
         getenv("AT_CA_BUNDLE"),
         "/mnt/ext1/system/lib/author.today/ca-bundle.crt",
@@ -147,6 +165,13 @@ Http::Http() {
     }
 }
 
+// A certificate error means the built-in CA store is unusable here; then (and only
+// then) the shipped bundle is worth a second attempt.
+bool Http::shouldRetryWithCaFile(int curlCode) const {
+    if (insecure_ || useCaFile_ || caFileProvenBroken_ || caFile_.empty()) return false;
+    return curlCode == CURLE_PEER_FAILED_VERIFICATION || curlCode == CURLE_SSL_CACERT_BADFILE;
+}
+
 Http::~Http() {
     if (curl_) curl_easy_cleanup(static_cast<CURL *>(curl_));
     if (resolve_) curl_slist_free_all(static_cast<struct curl_slist *>(resolve_));
@@ -160,6 +185,28 @@ void Http::configure(const std::string &cookiePath, const std::string &userAgent
 void Http::clearCookies() {
     if (curl_) curl_easy_setopt(static_cast<CURL *>(curl_), CURLOPT_COOKIELIST, "ALL");
     if (!cookiePath_.empty()) remove(cookiePath_.c_str());
+}
+
+// curl keeps the jar in memory and only writes it on cleanup; on a reader the
+// process is usually killed (or the battery dies), so the session cookie would be
+// lost. The cookie list is already in the Netscape format COOKIEFILE expects.
+void Http::flushCookies() {
+    if (!curl_ || cookiePath_.empty()) return;
+    struct curl_slist *list = nullptr;
+    if (curl_easy_getinfo(static_cast<CURL *>(curl_), CURLINFO_COOKIELIST, &list) != CURLE_OK) return;
+
+    std::string data =
+        "# Netscape HTTP Cookie File\n"
+        "# author.today session, written by the PocketBook app. Delete to log out.\n\n";
+    int count = 0;
+    for (struct curl_slist *it = list; it; it = it->next) {
+        data += it->data;
+        data += '\n';
+        count++;
+    }
+    if (list) curl_slist_free_all(list);
+    if (count == 0 || !util::writeFile(cookiePath_, data)) return;
+    chmod(cookiePath_.c_str(), 0600);  // the session cookie is a password equivalent
 }
 
 // Splits "https://host:port/path" into host and port.
@@ -223,7 +270,7 @@ void Http::applyCommon(const std::string &url) {
     if (insecure_) {
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
-    } else if (!caFile_.empty()) {
+    } else if (useCaFile_ && !caFile_.empty()) {
         curl_easy_setopt(c, CURLOPT_CAINFO, caFile_.c_str());
     }
 }
@@ -247,9 +294,21 @@ HttpResult Http::get(const std::string &url, int timeoutSec) {
     curl_easy_setopt(c, CURLOPT_HEADERDATA, &sink);
 
     CURLcode rc = curl_easy_perform(c);
+    if (shouldRetryWithCaFile((int)rc)) {
+        // The certificate store of this firmware is unusable; try the bundle once.
+        useCaFile_ = true;
+        result.body.clear();
+        curl_easy_setopt(c, CURLOPT_CAINFO, caFile_.c_str());
+        rc = curl_easy_perform(c);
+        if (rc != CURLE_OK) {
+            useCaFile_ = false;
+            caFileProvenBroken_ = true;
+        }
+    }
     curl_easy_getinfo(c, CURLINFO_NAMELOOKUP_TIME, &result.dnsTime);
     curl_easy_getinfo(c, CURLINFO_CONNECT_TIME, &result.connectTime);
     curl_easy_getinfo(c, CURLINFO_APPCONNECT_TIME, &result.tlsTime);
+    rememberEffectiveUrl(c, result);
     if (rc != CURLE_OK) {
         result.error = errbuf[0] ? std::string(errbuf) : friendlyCurlError(rc);
         long status = 0;
@@ -286,9 +345,20 @@ HttpResult Http::post(const std::string &url, const std::string &formBody, int t
     curl_easy_setopt(c, CURLOPT_REFERER, url.c_str());
 
     CURLcode rc = curl_easy_perform(c);
+    if (shouldRetryWithCaFile((int)rc)) {
+        useCaFile_ = true;
+        result.body.clear();
+        curl_easy_setopt(c, CURLOPT_CAINFO, caFile_.c_str());
+        rc = curl_easy_perform(c);
+        if (rc != CURLE_OK) {
+            useCaFile_ = false;
+            caFileProvenBroken_ = true;
+        }
+    }
     curl_easy_getinfo(c, CURLINFO_NAMELOOKUP_TIME, &result.dnsTime);
     curl_easy_getinfo(c, CURLINFO_CONNECT_TIME, &result.connectTime);
     curl_easy_getinfo(c, CURLINFO_APPCONNECT_TIME, &result.tlsTime);
+    rememberEffectiveUrl(c, result);
     if (rc != CURLE_OK) {
         result.error = errbuf[0] ? std::string(errbuf) : friendlyCurlError(rc);
         long status = 0;
@@ -331,11 +401,26 @@ HttpResult Http::download(const std::string &url, const std::string &destPath,
     curl_easy_setopt(c, CURLOPT_XFERINFODATA, &ps);
 
     CURLcode rc = curl_easy_perform(c);
+    if (shouldRetryWithCaFile((int)rc)) {
+        useCaFile_ = true;
+        fclose(f);
+        f = fopen(destPath.c_str(), "wb");
+        if (f) {
+            curl_easy_setopt(c, CURLOPT_WRITEDATA, f);
+            curl_easy_setopt(c, CURLOPT_CAINFO, caFile_.c_str());
+            rc = curl_easy_perform(c);
+        }
+        if (!f || rc != CURLE_OK) {
+            useCaFile_ = false;
+            caFileProvenBroken_ = true;
+        }
+    }
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &result.status);
     curl_off_t size = 0;
     curl_easy_getinfo(c, CURLINFO_SIZE_DOWNLOAD_T, &size);
     result.downloaded = (long long)size;
-    fclose(f);
+    rememberEffectiveUrl(c, result);
+    if (f) fclose(f);
 
     if (rc != CURLE_OK) {
         result.error = errbuf[0] ? std::string(errbuf) : friendlyCurlError(rc);

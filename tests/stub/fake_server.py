@@ -6,7 +6,12 @@ Implements just enough of the real protocol (see docs/author-today-api.md):
   GET  /account/login          -> HTML with CSRF token
   POST /account/login          -> JSON {"isSuccessful": true} + session cookie
   GET  /home/library           -> book card markup (requires the cookie)
-  GET  /work/download?...      -> FB2 file (requires the cookie)
+  GET  /work/download?...      -> FB2 file (requires the cookie); id=2002 answers
+                                  200 with an empty body, like a work whose author
+                                  disabled downloading
+  GET  /work/<id>              -> buy-button params (allowDownloads/isPurchased)
+  GET  /reader/<workId>        -> reader page with the embedded chapter list
+  GET  /reader/<workId>/chapter?id=<id> -> XOR-obfuscated chapter text + Reader-Secret
 
 Usage: python3 tests/stub/fake_server.py --port 8099
 """
@@ -36,26 +41,87 @@ LOGIN_PAGE = """<!DOCTYPE html><html><head><title>Вход</title></head><body>
   <button type="submit">Войти</button>
 </form></body></html>"""
 
-LIBRARY_PAGE = """<!DOCTYPE html><html><head><title>Моя библиотека</title></head><body>
-<a href="/account/logout">Выйти</a>
-<div class="book-row">
-  <div class="bookcard">
-    <div class="book-cover"><a data-pjax href="/work/2001" class="book-cover-content">
-      <noindex><div class="ribbon"><span>Эксклюзив</span></div></noindex></a></div>
-    <div class="bookcard-footer">
-      <div class="bookcard-title"><noindex><a href="/work/2001">Наследник уровня ХI</a></noindex></div>
-      <div class="bookcard-authors"><noindex><a href="/u/aesler/works">Андрей Еслер</a>,
-        <a href="/u/siriusdrejk/works">Сириус Дрейк</a></noindex></div>
-    </div>
+# The same markup the real site serves to the app's PocketBook user agent: the
+# mobile "Моя библиотека" shelf. Note there are no /work/ links here - the id is on
+# data-work-id, the title/author are plain divs, and the menu logs out with JS.
+# This is exactly the layout the app has to understand on the device.
+LIBRARY_PAGE = """<!DOCTYPE html><html><head><title>Моя библиотека / Иван Читатель</title></head><body>
+<div class="works shelf fixed-size-workcards">
+  <div class="workcard no-status" data-work-id="2001"
+       data-work='{"id":2001,"state":"reading","isLiked":false,"marks":[],"format":"EBook"}'>
+    <div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">
+      <img src="cover-2001.jpg" alt="" class="cover-image ebook-cover-image" />
+    </div></div></div>
+    <div class="workcard-title">Наследник уровня ХI</div>
+    <div class="workcard-authors">Андрей Еслер, Сириус Дрейк</div>
   </div>
-  <div class="bookcard">
-    <div class="book-cover"><a href="/work/2002" class="book-cover-content"></a></div>
-    <div class="bookcard-footer">
-      <div class="bookcard-title"><noindex><a href="/work/2002">Другая жизнь Ромы Гончарова 7</a></noindex></div>
-      <div class="bookcard-authors"><noindex><a href="/u/nejtrino/works">Поток Нейтрино</a></noindex></div>
-    </div>
+  <div class="workcard no-status" data-work-id="2002"
+       data-work='{"id":2002,"state":"reading","isLiked":false,"marks":[],"format":"EBook"}'>
+    <div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">
+      <img src="cover-2002.jpg" alt="" class="cover-image ebook-cover-image" />
+    </div></div></div>
+    <div class="workcard-title">Другая жизнь Ромы Гончарова 7</div>
+    <div class="workcard-authors">Поток Нейтрино</div>
   </div>
+</div>
+<div class="menu"><a href="#" onclick="app.logOff();">Выйти</a></div>
+</body></html>"""
+
+
+# ---- online reader -----------------------------------------------------------
+# The same scheme as the real site: the page carries userId and the chapter list,
+# the chapter endpoint returns XOR-obfuscated text keyed by the Reader-Secret
+# header (reverse(secret) + "@_@" + userId, per UTF-16 unit see reader.cpp).
+READER_SECRET = "ZmFrZS1zZWNyZXQtbG9jYWwtZG91Ymxl"
+READER_USER_ID = 4242
+READER_SESSION_ID = "00000000-1111-2222-3333-444444444444"
+ONLINE_ONLY_WORK = "2002"
+
+READER_CHAPTERS = [
+    {"id": 3001, "title": "Глава 1", "textLength": 3200},
+    {"id": 3002, "title": "Глава 2", "textLength": 2600},
+    {"id": 3003, "title": "Глава 3", "textLength": 1800},
+]
+
+READER_TEXT = {
+    3001: "<p>Это текст из локального двойника author.today.</p>"
+          "<p>Он нужен, чтобы проверить разбор главы, переносы строк и листание страниц "
+          "на заглушке InkView.</p>"
+          + "".join("<p>Строка %d: проверка пагинации в приложении, где текст забирается "
+                    "из интернета, а не из скачанного файла.</p>" % i for i in range(1, 25)),
+    3002: "<p>Вторая глава локального двойника.</p><p>Короткий текст, чтобы проверить "
+          "переход между главами и сохранение позиции.</p>",
+    3003: "<p>Третья, последняя глава.</p>",
+}
+
+# The work page of the online-only book: allowDownloads=false, isPurchased=true
+# (this is what the app asks for after an empty download answer).
+WORK_PAGE = """<!DOCTYPE html><html><head><title>Только онлайн</title></head><body>
+<div class="work">
+  <buy-button
+     params='{"price":0.0,"workId":2002,"workTitle":"Только онлайн","workStatus":"Sales",
+              "allowDownloads":false,"isPurchased":true,"downloadText":""}'>
+  </buy-button>
 </div></body></html>"""
+
+
+def reader_page(work_id, title, author):
+    chapters = json.dumps(READER_CHAPTERS, ensure_ascii=True)
+    return (
+        "<!DOCTYPE html><html><head><title>%s</title></head><body>\n"
+        "<script>app.setOptions({ isAuthenticated: true, emailConfirmed: true, "
+        'rootUrl: "/", userId: %d, prodEnv: true, isApp: true, webApiUrl: "/api/" });</script>\n'
+        "<script>var readerOptions = { workId: %s, workTitle: %s, workForm: \"Novel\", "
+        "authorName: %s, protection: true, chapterId: %d, chapters: %s, "
+        'chapterProgress: 42.5, nextSeriesWorkId: "0", sessionId: "%s" };</script>\n'
+        "</body></html>\n"
+    ) % (title, READER_USER_ID, work_id, json.dumps(title), json.dumps(author),
+         READER_CHAPTERS[0]["id"], chapters, READER_SESSION_ID)
+
+
+def xor_chapter(text):
+    key = READER_SECRET[::-1] + "@_@" + str(READER_USER_ID)
+    return "".join(chr(ord(c) ^ ord(key[i % len(key)])) for i, c in enumerate(text))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -79,7 +145,9 @@ class Handler(BaseHTTPRequestHandler):
         return "session=fake-ok" in (self.headers.get("Cookie") or "")
 
     def do_GET(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
+        query = parse_qs(parsed.query)
         if path == "/":
             self._send(200, "ok", "text/plain; charset=utf-8")
         elif path == "/account/login":
@@ -93,18 +161,67 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 # The real site answers with a page instead of a file for anonymous users.
                 self._send(200, LOGIN_PAGE)
+                return
+            work_id = (query.get("id") or [""])[0]
+            if work_id == ONLINE_ONLY_WORK:
+                # Same as the real site: 200 with an empty body when the author
+                # disabled downloading (the app then asks the work page why).
+                self._send(200, b"", "application/octet-stream")
+                return
+            self._send(200, FB2.encode("utf-8"), "application/x-fictionbook+xml",
+                       {"Content-Disposition": 'attachment; filename="book.fb2"'})
+        elif path.startswith("/work/"):
+            if not self._authorised():
+                self._send(200, LOGIN_PAGE)
             else:
-                self._send(200, FB2.encode("utf-8"), "application/x-fictionbook+xml",
-                           {"Content-Disposition": 'attachment; filename="book.fb2"'})
+                self._send(200, WORK_PAGE)
+        elif path.startswith("/reader/") and path.endswith("/chapter"):
+            if not self._authorised():
+                self._send(200, json.dumps({"isSuccessful": False, "isWarning": False,
+                                            "messages": ["Unauthorized"], "data": None}),
+                           "application/json; charset=utf-8")
+                return
+            chapter_id = int((query.get("id") or ["0"])[0] or 0)
+            text = READER_TEXT.get(chapter_id)
+            if text is None:
+                self._send(200, json.dumps({"isSuccessful": False, "isWarning": False,
+                                            "messages": ["Paid"], "data": None}),
+                           "application/json; charset=utf-8")
+                return
+            payload = json.dumps({"isSuccessful": True, "isWarning": False, "messages": None,
+                                  "data": {"text": xor_chapter(text)}})
+            # json.dumps escapes ASCII by default; keep the payload ASCII-only like the site.
+            payload = payload.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Reader-Secret", READER_SECRET)
+            self.end_headers()
+            self.wfile.write(payload)
+        elif path.startswith("/reader/"):
+            if not self._authorised():
+                self._send(200, LOGIN_PAGE)
+                return
+            work_id = path.split("/")[2]
+            online = work_id == ONLINE_ONLY_WORK
+            self._send(200, reader_page(work_id,
+                                        "Только онлайн" if online else "Наследник уровня ХI",
+                                        "Иван Читатель"))
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
 
     def do_POST(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length).decode("utf-8", "replace")
         form = parse_qs(body)
-        if path == "/account/login":
+        if path == "/st/v1/reader/update-progress":
+            # The site's stats service: the app reports where the reader stopped.
+            self._send(200, json.dumps({"isSuccessful": True, "isWarning": False,
+                                        "messages": [], "data": None}),
+                       "application/json; charset=utf-8")
+        elif path == "/account/login":
             login = (form.get("Login") or [""])[0]
             password = (form.get("Password") or [""])[0]
             token = (form.get("__RequestVerificationToken") or [""])[0]

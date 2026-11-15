@@ -1,0 +1,41 @@
+# Online reader against the fake site: login -> library -> tap a work whose author
+# disabled downloading -> "Читать здесь" -> page turns -> leave -> reopen at the same
+# page -> chapter list -> another chapter.
+shot 01-home
+
+# "Войти / сменить аккаунт"
+touch 600 560
+# e-mail and password from AT_KEYBOARD_TEXTS
+touch 600 200
+touch 600 350
+shot 02-login-typed
+
+# "Войти" -> POST /account/login -> library with two works
+touch 400 1600
+shot 03-library
+
+# second row = work 2002: download answers 200 with an empty body, the app asks
+# the work page, sees allowDownloads=false and offers the built-in reader.
+# The reader starts where the site says (chapterProgress 42.5% -> page 2).
+touch 600 370
+shot 04-reader
+
+# tap the right side of the text column: next page
+touch 1000 800
+shot 05-reader-page3
+
+# "Библиотека" button in the reader footer: save the place and leave
+touch 1080 1600
+shot 06-library-back
+
+# open the same work again: download is refused, the reader must restore the place
+touch 600 370
+shot 07-reader-restored
+
+# "Оглавление" button in the reader footer
+touch 480 1600
+shot 08-chapters
+
+# second chapter in the list
+touch 600 300
+shot 09-chapter2

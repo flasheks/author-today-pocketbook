@@ -71,6 +71,207 @@ int main() {
         check(mw[2].title == "Работа 503", "mobile: fallback title", mw[2].title);
     }
 
+    // ---- what the site serves today (checked against the live pages) --------
+    // Mobile "Моя библиотека": not a single /work/ link - the id sits on the card,
+    // the title/author are plain divs. This is the case that used to parse to zero
+    // works, so the app reported "Нужно войти в аккаунт author.today".
+    const std::string mobileShelf =
+        "<div class=\"works shelf fixed-size-workcards\">"
+        "<div class=\"workcard no-status\" data-work-id=\"615782\" "
+        "data-work='{\"id\":615782,\"state\":\"reading\",\"isLiked\":false,\"marks\":[],"
+        "\"format\":\"EBook\"}'>"
+        "<div class=\"work-cover-wrapper\"><div class=\"work-cover\"><div class=\"work-cover-content\">"
+        "<img src=\"https://cm.author.today/content/cover.jpg?width=153&amp;height=200\" alt=\"\" "
+        "class=\"cover-image ebook-cover-image\" /></div></div></div>"
+        "<div class=\"workcard-title\">Хроники Тириса. Книга 5</div>"
+        "<div class=\"workcard-authors\">Василий Маханенко</div></div>"
+        "<div class=\"workcard no-status\" data-work-id=\"632893\" "
+        "data-work='{\"id\":632893,\"state\":\"reading\",\"isLiked\":false,\"marks\":[],"
+        "\"format\":\"EBook\"}'>"
+        "<div class=\"work-cover-wrapper\"><div class=\"work-cover\"><div class=\"work-cover-content\">"
+        "<img src=\"cover2.jpg\" alt=\"\" class=\"cover-image ebook-cover-image\" /></div></div></div>"
+        "<div class=\"workcard-title\">Повод к вызову. Конец света по талону</div>"
+        "<div class=\"workcard-authors\">Ольга Риви, Вадим Фарг</div></div>"
+        "</div>";
+
+    std::vector<Work> shelf;
+    AuthorToday::parseLibraryHtml(mobileShelf, shelf);
+    check(shelf.size() == 2, "shelf: works without /work/ links", std::to_string(shelf.size()));
+    if (shelf.size() == 2) {
+        check(shelf[0].id == "615782", "shelf: id from data-work-id", shelf[0].id);
+        check(shelf[0].title == "Хроники Тириса. Книга 5", "shelf: clean title", shelf[0].title);
+        check(shelf[0].author == "Василий Маханенко", "shelf: author", shelf[0].author);
+        check(shelf[1].author == "Ольга Риви, Вадим Фарг", "shelf: two authors", shelf[1].author);
+    }
+
+    // Desktop "Библиотека": id="work-N" on the card, title in <h4>, authors in <h5>.
+    // The old parser glued the authors into the title ("… Книга 5 Василий Маханенко").
+    const std::string desktopShelf =
+        "<div class=\"bookcard\" id=\"work-615782\" "
+        "data-work='{\"id\":615782,\"state\":\"reading\",\"isLiked\":false,\"marks\":[]}'>"
+        "<div class=\"bookcard-content\"><div class=\"book-cover cover-with-buttons\">"
+        "<div class=\"book-cover-content \"><div class=\"cover-image fade-box ebook-cover-image\">"
+        "<img data-src=\"https://cm.author.today/content/cover.jpg\" alt=\"Обложка\" "
+        "src=\"data:image/gif;base64,R0lGOD\" class=\"lazyload\"></div>"
+        "<a data-pjax href=\"/work/615782\" class=\"book-cover-content-overlay\"></a></div>"
+        "</div></div><div class=\"bookcard-footer\">"
+        "<h4 class=\"bookcard-title\"><a href=\"/work/615782\">Хроники Тириса. Книга 5</a></h4>"
+        "<h5 class=\"bookcard-authors\"><a data-pjax=\"\" href=\"/u/mahanenkovm/works\">"
+        "Василий Маханенко</a></h5></div></div>";
+
+    std::vector<Work> deskshelf;
+    AuthorToday::parseLibraryHtml(desktopShelf, deskshelf);
+    check(deskshelf.size() == 1, "desktop shelf: one card", std::to_string(deskshelf.size()));
+    if (!deskshelf.empty()) {
+        check(deskshelf[0].title == "Хроники Тириса. Книга 5", "desktop shelf: title without author",
+              deskshelf[0].title);
+        check(deskshelf[0].author == "Василий Маханенко", "desktop shelf: author",
+              deskshelf[0].author);
+    }
+
+    // ---- session detection -------------------------------------------------
+    // Anonymous /home/library is a public "собери свою библиотеку" page: no cards,
+    // no logout, stays on /home/library. It must NOT look like a session.
+    HttpResult anonymous;
+    anonymous.status = 200;
+    anonymous.url = "https://author.today/home/library";
+    anonymous.body =
+        "<html><head><title>Собери свою личную библиотеку</title></head><body>"
+        "<div class=\"login-screen\"><button>Войти</button></div></body></html>";
+    check(!AuthorToday::pageLooksLoggedIn(anonymous), "anonymous page: not logged in");
+
+    // Logged-in mobile library: /home/library redirected to /u/<id>/library, the
+    // logout is a JS call, the cards live on data-work-id.
+    HttpResult personal;
+    personal.status = 200;
+    personal.url = "https://author.today/u/id30681446/library";
+    personal.body = "<html><head><title>Моя библиотека / Владимир Кочетков</title></head><body>" +
+                    mobileShelf +
+                    "<a href=\"#\" onclick=\"app.logOff();\">Выйти</a></body></html>";
+    check(AuthorToday::pageLooksLoggedIn(personal), "personal library: logged in");
+    check(AuthorToday::extractUserName(personal.body) == "Владимир Кочетков",
+          "mobile title gives the user name", AuthorToday::extractUserName(personal.body));
+
+    // Logged-in but empty library: only the final URL tells the truth.
+    HttpResult emptyLibrary;
+    emptyLibrary.status = 200;
+    emptyLibrary.url = "https://author.today/u/id30681446/library";
+    emptyLibrary.body = "<html><head><title>Моя библиотека / Владимир Кочетков</title></head></html>";
+    check(AuthorToday::pageLooksLoggedIn(emptyLibrary), "empty personal library: logged in");
+
+    // Desktop menu keeps the plain logout link.
+    HttpResult desktopSession;
+    desktopSession.status = 200;
+    desktopSession.url = "https://author.today/u/id30681446/library";
+    desktopSession.body = "<html><body><a href=\"/account/logout\">Выход</a></body></html>";
+    check(AuthorToday::pageLooksLoggedIn(desktopSession), "desktop logout link: logged in");
+    check(AuthorToday::extractUserName("<title>Владимир Кочетков @id30681446 - Библиотека</title>") ==
+              "Владимир Кочетков",
+          "desktop title gives the user name");
+
+    // ---- online reader: page parsing, decoding, text, wrapping --------------
+    // The site embeds the chapter list into the page (and the key half for the
+    // chapter text), the text itself is XOR-protected per UTF-16 unit.
+    const std::string readerPage =
+        "<html><body><script>app.setOptions({ isAuthenticated: true, userId: 192725, "
+        "rootUrl: \"/\" });</script>"
+        "<script>var o = { workId: 615782, workTitle: \"\\u0422\\u0435\\u0441\\u0442\", "
+        "workForm: \"Novel\", authorName: '\u0418\u0432\u0430\u043d \u0410\u0432\u0442\u043e\u0440', "
+        "protection: true, chapterId: 3002, chapters: ["
+        "{\"textLength\":27107,\"id\":3001,\"title\":\"\\u0413\\u043b\\u0430\\u0432\\u0430 1\","
+        "\"publishTime\":null},"
+        "{\"textLength\":25983,\"id\":3002,\"title\":\"\\u0413\\u043b\\u0430\u0432\\u0430 2\","
+        "\"publishTime\":null}], chapterProgress: 67.142857142857139, "
+        "sessionId: \"5615f858-9c52-4eb7-ad66-02cc7dce6860\" };</script></body></html>";
+
+    ReaderBook rbook;
+    check(reader::parseBookPage(readerPage, rbook), "reader page: chapter list found");
+    check(rbook.title == "Тест", "reader page: escaped title", rbook.title);
+    check(rbook.author == "Иван Автор", "reader page: author in single quotes", rbook.author);
+    check(rbook.userId == "192725", "reader page: user id", rbook.userId);
+    check(rbook.chapters.size() == 2, "reader page: two chapters",
+          std::to_string(rbook.chapters.size()));
+    if (rbook.chapters.size() == 2) {
+        check(rbook.chapters[0].id == "3001", "reader page: first chapter id");
+        check(rbook.chapters[0].title == "Глава 1", "reader page: decoded chapter title",
+              rbook.chapters[0].title);
+        check(rbook.chapters[0].textLength == 27107, "reader page: text length",
+              std::to_string(rbook.chapters[0].textLength));
+    }
+    check(rbook.startIndex() == 1, "reader page: start chapter from site",
+          std::to_string(rbook.startIndex()));
+    // The site remembers the exact place inside the chapter, not just the chapter.
+    check(rbook.startProgress > 67.0 && rbook.startProgress < 67.2,
+          "reader page: chapter progress from site", std::to_string(rbook.startProgress));
+    check(rbook.sessionId == "5615f858-9c52-4eb7-ad66-02cc7dce6860",
+          "reader page: session id for progress reporting", rbook.sessionId);
+
+    // Chapter decoding: the JS does charCodeAt(i) ^ key[i % key.length] with
+    // key = reverse(Reader-Secret) + "@_@" + userId. Encode a known text the same
+    // way (per UTF-16 unit), then let the app decode it.
+    const std::string secret = "c2VjcmV0LWZvci10aGUtdGVzdC0xMjM0NTY3OA==";
+    const std::string uid = "192725";
+    const std::string plain = "<p>Привет, мир! Ёлка и тире \u2014 проверка.</p>";
+    const std::vector<unsigned> plainUnits = util::jsonStringUnits("\"" + plain + "\"", 0);
+    std::string key = std::string(secret.rbegin(), secret.rend()) + "@_@" + uid;
+    std::string cipherJson = "{\"isSuccessful\":true,\"data\":{\"text\":\"";
+    for (size_t i = 0; i < plainUnits.size(); i++) {
+        unsigned mixed = plainUnits[i] ^ (unsigned char)key[i % key.size()];
+        char buf[8];
+        snprintf(buf, sizeof(buf), "\\u%04x", mixed);
+        cipherJson += buf;
+    }
+    cipherJson += "\"}}";
+    std::string decoded = reader::decodeChapter(cipherJson, secret, uid);
+    check(decoded == plain, "chapter: xor decode round-trip", decoded.substr(0, 40));
+
+    // HTML -> text: block tags separate paragraphs, <br> and entities are handled,
+    // scripts never leak into the text.
+    std::string text = reader::htmlToText(
+        "<p>Первый абзац.</p><p>Второй<br>с переносом &amp; сущностью.</p>"
+        "<script>alert(1)</script><div>Третий</div>");
+    check(text == "Первый абзац.\n\nВторой с переносом & сущностью.\n\nТретий",
+          "chapter: html to text", text);
+
+    // Word wrap with a trivial measure (10 px per byte, ASCII words only). Paragraphs
+    // are not separated by blank lines: the first line carries a first-line indent.
+    reader::MeasureFn measure = [](const std::string &s) { return (int)s.size() * 10; };
+    std::vector<reader::TextLine> wrapped = reader::wrapText("aaa bbb ccc ddd ee", 70, 0, measure);
+    check(wrapped.size() == 3, "wrap: line count", std::to_string(wrapped.size()));
+    if (wrapped.size() == 3) {
+        check(wrapped[0].text == "aaa bbb", "wrap: first line", wrapped[0].text);
+        check(wrapped[0].paragraphStart, "wrap: first line starts a paragraph");
+        check(!wrapped[1].paragraphStart, "wrap: continuation line has no indent");
+        check(wrapped[2].text == "ee", "wrap: last line", wrapped[2].text);
+    }
+
+    // First-line indent: the first line of a paragraph gets less width (100 - 30).
+    std::vector<reader::TextLine> indented = reader::wrapText("aaa bbb ccc\nccc", 100, 30, measure);
+    check(indented.size() == 3, "indent: line count", std::to_string(indented.size()));
+    if (indented.size() == 3) {
+        check(indented[0].text == "aaa bbb" && indented[0].paragraphStart,
+              "indent: paragraph line fits in reduced width", indented[0].text);
+        check(indented[1].text == "ccc" && !indented[1].paragraphStart, "indent: next line full width");
+        check(indented[2].text == "ccc" && indented[2].paragraphStart,
+              "indent: second paragraph starts with an indent");
+    }
+
+    // Blank lines between paragraphs are dropped: the indent shows a new paragraph.
+    std::vector<reader::TextLine> noBlank = reader::wrapText("aaa\n\nbbb", 100, 0, measure);
+    check(noBlank.size() == 2, "wrap: no empty line between paragraphs",
+          std::to_string(noBlank.size()));
+    if (noBlank.size() == 2) check(noBlank[1].paragraphStart, "wrap: next paragraph flagged");
+
+    std::vector<reader::TextLine> longWord = reader::wrapText("aaaaaaaaaaaaaaaa", 50, 0, measure);
+    check(longWord.size() >= 4, "wrap: long word is broken",
+          std::to_string(longWord.size()));
+
+    std::vector<reader::TextLine> many(25);
+    for (size_t i = 0; i < many.size(); i++) many[i].text = "line";
+    std::vector<size_t> pages = reader::paginate(many, 10);
+    check(pages.size() == 3 && pages[0] == 0 && pages[1] == 10 && pages[2] == 20,
+          "paginate: page starts", std::to_string(pages.size()));
+
     // ---- paging math -------------------------------------------------------
     check(ui::rowsPerPage(1200, 150) == 8, "rowsPerPage 1200/150",
           std::to_string(ui::rowsPerPage(1200, 150)));

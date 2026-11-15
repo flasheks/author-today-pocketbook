@@ -1,4 +1,4 @@
-﻿# build
+# build
 /build/
 /sdk/
 *.o
@@ -10,6 +10,8 @@
 # local env
 .env
 secrets*
+# account for scripts/test_account.sh - never commit it
+/info
 # VS / editors
 .vs/
 .idea/

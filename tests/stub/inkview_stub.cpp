@@ -371,6 +371,11 @@ void runScenario(iv_handler h) {
                 fprintf(stderr, "[stub] resized to %dx%d\n", nw, nh);
                 h(EVT_ORIENTATION, 0, 0);
             }
+        } else if (cmd.compare(0, 6, "event ") == 0) {
+            int t = 0;
+            sscanf(cmd.c_str(), "event %d", &t);
+            fprintf(stderr, "[stub] event %d\n", t);
+            h(t, 0, 0);
         } else if (cmd.compare(0, 4, "key ") == 0) {
             int k = 0;
             sscanf(cmd.c_str(), "key %d", &k);
@@ -414,6 +419,13 @@ ifont *OpenFont(const char *name, int size, int aa) {
     return font;
 }
 
+// Same as OpenFont, but with an explicit line height (the reader uses 1.2 em).
+ifont *OpenFontEx(const char *name, int size, int lineHeight, int aa) {
+    ifont *font = OpenFont(name, size, aa);
+    if (font && lineHeight > 0) font->linespacing = lineHeight;
+    return font;
+}
+
 char *iv_get_default_font(FONT_TYPE fonttype) {
     (void)fonttype;
     return (char *)"Roboto";
@@ -422,6 +434,36 @@ char *iv_get_default_font(FONT_TYPE fonttype) {
 void SetFont(const ifont *font, int color) {
     g_font = font;
     g_color = color;
+}
+
+// Approximate monospace metrics: the stub's font is a fixed grid, so half the
+// font size per character is close enough for the app's line wrapping and lets the
+// simulator exercise pagination the same way the device does.
+static int stubCharWidth() {
+    int size = g_font && g_font->size > 0 ? g_font->size : 30;
+    return size / 2 > 0 ? size / 2 : 1;
+}
+
+int StringWidth(const char *s) {
+    if (!s) return 0;
+    int width = 0;
+    for (const char *p = s; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if ((c & 0xC0) == 0x80) continue;  // UTF-8 continuation byte
+        width += stubCharWidth();
+    }
+    return width;
+}
+
+int StringWidthExt(const char *s, int l) {
+    if (!s) return 0;
+    std::string cut(s, (size_t)(l > 0 ? l : 0));
+    return StringWidth(cut.c_str());
+}
+
+int CharWidth(unsigned short c) {
+    (void)c;
+    return stubCharWidth();
 }
 
 char *DrawTextRect(int x, int y, int w, int h, const char *s, int flags) {

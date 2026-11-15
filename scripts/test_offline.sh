@@ -15,6 +15,6 @@ g++ -std=c++14 -O1 -g -Wall -Wextra -Wno-unused-parameter \
     -I"$ROOT/app/src" -I"$ARCHINC" \
     "$ROOT/tests/test_offline.cpp" \
     "$ROOT/app/src/ata.cpp" "$ROOT/app/src/http.cpp" \
-    "$ROOT/app/src/util.cpp" "$ROOT/app/src/config.cpp" \
+    "$ROOT/app/src/util.cpp" "$ROOT/app/src/config.cpp" "$ROOT/app/src/reader.cpp" \
     -o "$OUT" -l:libcurl.so.4
 "$OUT"
