@@ -54,6 +54,3 @@ shot 12-font-smaller
 touch 1100 1600
 shot 13-back-in-reader
 
-# two fingers spread -> a larger reader font
-pinch 400 800 900 800 1.5
-shot 14-pinch

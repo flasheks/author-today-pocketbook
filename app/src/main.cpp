@@ -98,10 +98,6 @@ struct AppState {
     std::string diagNet;
     std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
     bool settingsFromReader = false;  // "Назад" in Settings returns to the book
-    // Reader pinch-to-zoom tracking (two fingers of the touch panel).
-    bool pinchActive = false;
-    int pinchStartDist = 0;
-    int pinchLastDist = 0;
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -962,13 +958,6 @@ void drawHome() {
     bool compact = g.height < 1400;
 
     int y = compact ? 200 : 230;
-    std::string account = g.userName.empty() ? std::string("аккаунт не проверен")
-                                             : ("аккаунт: " + g.userName);
-    std::string statusLine = g.ata.hasCookies() ? ("Вход сохранён · " + account)
-                                                : std::string("Вход не выполнен");
-    text(MARGIN, y, g.width - 2 * MARGIN, 55, statusLine, g.fontSmall, DGRAY,
-         ALIGN_LEFT | VALIGN_MIDDLE);
-    y += compact ? 55 : 70;
     text(MARGIN, y, g.width - 2 * MARGIN, 55, g.status, g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
 
@@ -1472,17 +1461,6 @@ void openSystemPanel() {
     Message(ICON_INFORMATION, "Панель", "Прошивка не поддерживает системную панель", 3000);
 }
 
-// Distance between the two fingers of the Era touch panel (0 when only one is down).
-bool pinchDistance(int &distance) {
-    iv_mtinfo *first = GetTouchInfoI(0);
-    iv_mtinfo *second = GetTouchInfoI(1);
-    if (!first || !second || !first->active || !second->active) return false;
-    int dx = first->x - second->x;
-    int dy = first->y - second->y;
-    distance = (int)(sqrt((double)dx * dx + (double)dy * dy) + 0.5);
-    return distance > 60;
-}
-
 void onTouch(int x, int y) {
     int action = hitTest(x, y);
     appLog("touch " + std::to_string(x) + "," + std::to_string(y) + " -> " +
@@ -1775,32 +1753,6 @@ int handler(int type, int par1, int par2) {
             g.cfg.save();
             break;
 
-        case EVT_POINTERDOWN: {
-            int dist = 0;
-            if (g.screen == SC_READER && pinchDistance(dist)) {
-                g.pinchActive = true;
-                g.pinchStartDist = dist;
-                g.pinchLastDist = dist;
-                appLog("pinch: start " + std::to_string(dist));
-            }
-            break;
-        }
-
-        case EVT_POINTERMOVE: {
-            if (g.screen != SC_READER) break;
-            int dist = 0;
-            if (!pinchDistance(dist)) break;
-            if (!g.pinchActive) {
-                // The second finger usually lands without its own POINTERDOWN.
-                g.pinchActive = true;
-                g.pinchStartDist = dist;
-                g.pinchLastDist = dist;
-                appLog("pinch: start " + std::to_string(dist));
-            } else {
-                g.pinchLastDist = dist;
-            }
-            break;
-        }
 
         case EVT_POINTERUP: {
             int x = par1;
@@ -1810,26 +1762,7 @@ int handler(int type, int par1, int par2) {
                 x = par1 & 0xFFFF;
                 y = (par1 >> 16) & 0xFFFF;
             }
-            if (g.pinchActive) {
-                int start = g.pinchStartDist;
-                int last = g.pinchLastDist;
-                g.pinchActive = false;
-                appLog("pinch: end " + std::to_string(start) + " -> " + std::to_string(last));
-                if (start > 0 && last > 0) {
-                    double ratio = (double)last / (double)start;
-                    if (ratio > 1.08 || ratio < 0.92) {
-                        int size = (int)(g.cfg.readerFontSize * ratio + 0.5);
-                        if (size < 28) size = 28;
-                        if (size > 80) size = 80;
-                        if (size != g.cfg.readerFontSize) {
-                            g.cfg.readerFontSize = size;
-                            appLog("pinch: font " + std::to_string(size) + " pt");
-                            applyReaderStyleChange();
-                        }
-                    }
-                }
-                break;  // a pinch is never a page turn
-            }
+
             onTouch(x, y);
             break;
         }
