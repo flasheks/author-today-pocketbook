@@ -1,6 +1,6 @@
 # Online reader against the fake site: login -> library -> tap a work whose author
-# disabled downloading -> "Читать здесь" -> page turns -> leave -> reopen at the same
-# page -> chapter list -> another chapter.
+# disabled downloading -> "Читать здесь" -> page turns -> centre menu -> back to the
+# library -> reopen at the same page -> menu -> chapter list -> another chapter.
 shot 01-home
 
 # "Войти / сменить аккаунт"
@@ -20,22 +20,25 @@ shot 03-library
 touch 600 450
 shot 04-reader
 
-# tap the right side of the text column: next page
+# right column of the 3x3 grid: next page
 touch 1000 800
 shot 05-reader-page3
 
-# "Библиотека" button in the reader footer: save the place and leave
-touch 1080 1600
-shot 06-library-back
+# centre column: the reader menu, then "В библиотеку" (4th item)
+touch 632 840
+shot 06-menu
+touch 632 705
+shot 07-library-back
 
 # open the same work again: download is refused, the reader must restore the place
 touch 600 450
-shot 07-reader-restored
+shot 08-reader-restored
 
-# "Оглавление" button in the reader footer
-touch 480 1600
-shot 08-chapters
+# centre column -> menu -> "Оглавление" (2nd item)
+touch 632 840
+touch 632 405
+shot 09-chapters
 
 # second chapter in the list
 touch 600 300
-shot 09-chapter2
+shot 10-chapter2

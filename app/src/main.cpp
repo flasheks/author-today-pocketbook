@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <dlfcn.h>
 #include <cstring>
 #include <ctime>
 #include <string>
@@ -21,7 +22,17 @@
 
 namespace {
 
-enum Screen { SC_HOME, SC_LOGIN, SC_LIBRARY, SC_SETTINGS, SC_DIAG, SC_READER, SC_CHAPTERS };
+enum Screen {
+    SC_HOME,
+    SC_LOGIN,
+    SC_LIBRARY,
+    SC_SETTINGS,
+    SC_DIAG,
+    SC_READER,
+    SC_CHAPTERS,
+    SC_READER_MENU,
+    SC_READER_STATUS
+};
 
 enum Action {
     A_NONE = 0,
@@ -53,6 +64,14 @@ enum Action {
     A_READ_TOC,
     A_READ_BACK,
     A_TOC_BACK,
+    A_MENU,
+    A_MENU_RESUME,
+    A_MENU_TOC,
+    A_MENU_STATUS,
+    A_MENU_LIBRARY,
+    A_MENU_EXIT_APP,
+    A_MENU_BACK,
+    A_STATUS_BASE = 400,   // + 0..3: reading / finished / saved / disliked
     A_WORK_BASE = 1000,
     A_TOC_BASE = 2000
 };
@@ -70,6 +89,10 @@ struct AppState {
     std::string status;
     std::string diagNet;
     std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
+    // Gesture tracking for the top-edge swipe that opens the system panel.
+    int touchStartY = 0;
+    bool topZone = false;
+    bool topSwipeDone = false;
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -101,9 +124,12 @@ char g_editBuffer[256];
 const char *kVersion = "1.0";
 
 const int MARGIN = 40;
+// Swiping down from this top strip opens the system control panel ("the shade").
+const int TOP_SHADE_STRIP = 90;
 
 void refresh();
 void syncLibrary();
+void updateLocalWorkState(const std::string &workId, const std::string &state);
 void onIdTyped(char *value);
 void openReader(const Work &work);
 
@@ -414,8 +440,8 @@ void addById(const std::string &rawId) {
 // reader: /reader/<workId> gives the chapter list, /reader/<workId>/chapter?id=
 // gives the text (obfuscated, see reader.cpp). Everything below is UI + layout.
 
-const int READER_TOP = 78;    // first text line, below the title line
-const int READER_FOOT = 66;   // bottom strip: chapter title + page counters
+const int READER_TOP = 20;    // first text line: no header in the reader any more
+const int READER_FOOT = 70;   // bottom strip: chapter title + page counters
 
 int readerLineHeight() {
     if (!g.fontReader) return 53;
@@ -430,7 +456,7 @@ int readerIndent() {
 }
 
 int readerLinesPerPage() {
-    int available = (footerTop() - READER_FOOT) - READER_TOP;
+    int available = (g.height - READER_FOOT) - READER_TOP;
     int perPage = available / readerLineHeight();
     return perPage > 0 ? perPage : 1;
 }
@@ -734,18 +760,48 @@ void offerMarkFinished() {
 
     // Reflect the change in the list we are showing: the work leaves the "reading"
     // shelf and belongs to "finished".
+    updateLocalWorkState(workId, "finished");
+    refresh();
+    Message(ICON_INFORMATION, "Статус", "Книга отмечена как «Прочитано»", 4000);
+}
+
+// Keeps the visible library list in sync when a work changes its shelf.
+void updateLocalWorkState(const std::string &workId, const std::string &state) {
     for (size_t i = 0; i < g.works.size(); i++) {
         if (g.works[i].id != workId) continue;
-        g.works[i].state = "finished";
-        if (g.libraryState != "finished") {
+        g.works[i].state = state;
+        if (g.libraryState != state) {
             g.works.erase(g.works.begin() + (long)i);
             g.page = ui::clampPage(g.page, ui::pageCount((int)g.works.size(), 1));
         }
         break;
     }
     g.ata.saveLibrary(g.works, g.libraryState);
+}
+
+// Reader menu -> "Статус книги" -> one of the four shelves.
+void applyReaderStatus(const std::string &state) {
+    const std::string workId = g.rBook.workId;
+    if (workId.empty()) {
+        Message(ICON_WARNING, "Статус", "Книга открыта не через сайт: статус менять нечему", 5000);
+        return;
+    }
+    if (!ensureNetwork(true)) {
+        refresh();
+        return;
+    }
+    std::string err;
+    if (!g.ata.updateLibraryState(workId, state, err)) {
+        appLog("status change failed: " + err);
+        Message(ICON_ERROR, "Статус", err.c_str(), 9000);
+        return;
+    }
+    appLog("status: " + state);
+    updateLocalWorkState(workId, state);
+    g.screen = SC_READER;
     refresh();
-    Message(ICON_INFORMATION, "Статус", "Книга отмечена как «Прочитано»", 4000);
+    std::string text = "Статус изменён: " + shelfLabel(state);
+    Message(ICON_INFORMATION, "Статус", text.c_str(), 4000);
 }
 
 void readerNextPage() {
@@ -1057,10 +1113,6 @@ void drawReader() {
     const std::string chapterLabel = "гл. " + std::to_string(g.rChapter + 1) + "/" +
                                      std::to_string((int)g.rBook.chapters.size());
 
-    // Header keeps only the book title; chapter and page counters moved to the bottom.
-    text(MARGIN, 14, g.width - 2 * MARGIN, 46, g.rBook.title, g.fontSmall, DGRAY,
-         ALIGN_LEFT | VALIGN_MIDDLE);
-    DrawLine(MARGIN, 66, g.width - MARGIN, 66, LGRAY);
 
     int lineH = readerLineHeight();
     int width = g.width - 2 * MARGIN;
@@ -1080,7 +1132,7 @@ void drawReader() {
     }
 
     // Bottom strip: chapter title on the left, "гл. N/M · стр. X/Y" on the right.
-    int barTop = footerTop() - READER_FOOT;
+    int barTop = g.height - READER_FOOT;
     DrawLine(MARGIN, barTop, g.width - MARGIN, barTop, LGRAY);
     int rightWidth = 320;
     int leftWidth = width - rightWidth - 10;
@@ -1093,16 +1145,73 @@ void drawReader() {
     text(MARGIN + width - rightWidth, barTop + 6, rightWidth, READER_FOOT - 12, right,
          g.fontSmall, DGRAY, ALIGN_RIGHT | VALIGN_MIDDLE);
 
-    // The whole text column turns pages by tapping its left/right side.
-    int fy = footerTop();
-    addHit(MARGIN, READER_TOP, width / 2, barTop - READER_TOP, A_READ_PREV);
-    addHit(MARGIN + width / 2, READER_TOP, width - width / 2, barTop - READER_TOP, A_READ_NEXT);
+    // Nine tap zones over the whole screen (3x3), no buttons:
+    //   right column          -> next page
+    //   centre column         -> reader menu
+    //   left column, top      -> back to the library
+    //   left column, middle+bottom -> previous page
+    int cw = g.width / 3;
+    int chh = g.height / 3;
+    for (int row = 0; row < 3; row++) {
+        addHit(2 * cw, row * chh, g.width - 2 * cw, chh, A_READ_NEXT);
+        addHit(cw, row * chh, cw, chh, A_MENU);
+    }
+    addHit(0, 0, cw, chh, A_READ_BACK);
+    addHit(0, chh, cw, chh, A_READ_PREV);
+    addHit(0, 2 * chh, cw, g.height - 2 * chh, A_READ_PREV);
+}
 
-    int bw = (g.width - 2 * MARGIN - 3 * 16) / 4;
-    button(MARGIN, fy, bw, 100, "◀", A_READ_PREV, false);
-    button(MARGIN + bw + 16, fy, bw, 100, "Оглавление", A_READ_TOC, false);
-    button(MARGIN + 2 * (bw + 16), fy, bw, 100, "▶", A_READ_NEXT, true);
-    button(MARGIN + 3 * (bw + 16), fy, bw, 100, "Библиотека", A_READ_BACK, false);
+std::string currentWorkState() {
+    for (size_t i = 0; i < g.works.size(); i++) {
+        if (g.works[i].id == g.rBook.workId) return g.works[i].state;
+    }
+    return "";
+}
+
+void drawReaderMenu() {
+    header("Чтение", "");
+    if (!g.rBook.title.empty()) {
+        text(MARGIN, 118, g.width - 2 * MARGIN, 56, g.rBook.title, g.fontSmall, DGRAY,
+             ALIGN_LEFT | VALIGN_MIDDLE);
+    }
+    struct MenuItem {
+        const char *label;
+        int action;
+    };
+    const MenuItem items[] = {
+        {"Продолжить чтение", A_MENU_RESUME},
+        {"Оглавление", A_MENU_TOC},
+        {"Статус книги", A_MENU_STATUS},
+        {"В библиотеку", A_MENU_LIBRARY},
+        {"Выход из приложения", A_MENU_EXIT_APP},
+    };
+    int y = 190;
+    for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
+        button(MARGIN, y, g.width - 2 * MARGIN, 130, items[i].label, items[i].action, false);
+        y += 150;
+    }
+}
+
+void drawReaderStatus() {
+    header("Статус книги", "");
+    if (!g.rBook.title.empty()) {
+        text(MARGIN, 118, g.width - 2 * MARGIN, 56, g.rBook.title, g.fontSmall, DGRAY,
+             ALIGN_LEFT | VALIGN_MIDDLE);
+    }
+    std::string current = currentWorkState();
+    if (!current.empty()) {
+        text(MARGIN, 176, g.width - 2 * MARGIN, 50, "сейчас: " + shelfLabel(current),
+             g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
+    }
+    static const char *states[] = {"reading", "finished", "saved", "disliked"};
+    static const char *labels[] = {"Читаю", "Прочитано", "Отложено", "Не интересно"};
+    int y = 240;
+    for (int i = 0; i < 4; i++) {
+        button(MARGIN, y, g.width - 2 * MARGIN, 130, labels[i], A_STATUS_BASE + i,
+               current == states[i]);
+        y += 150;
+    }
+    button(MARGIN, y + 10, g.width - 2 * MARGIN, 110, "Назад", A_MENU_BACK, false);
 }
 
 void drawSettings() {
@@ -1187,6 +1296,8 @@ void refresh() {
         case SC_DIAG: drawDiag(); break;
         case SC_READER: drawReader(); break;
         case SC_CHAPTERS: drawChapterList(); break;
+        case SC_READER_MENU: drawReaderMenu(); break;
+        case SC_READER_STATUS: drawReaderStatus(); break;
     }
     FullUpdate();
 }
@@ -1208,6 +1319,19 @@ void goLibrary() {
     }
     g.screen = SC_LIBRARY;
     refresh();
+}
+
+// The system control panel ("the shade") is opened by the firmware. Its symbol is
+// looked up at run time: if a firmware lacks it, the app still starts and works.
+void openSystemPanel() {
+    typedef void (*OpenPanelFn)(control_panel *);
+    static OpenPanelFn fn = (OpenPanelFn)dlsym(RTLD_DEFAULT, "OpenControlPanel");
+    if (fn) {
+        fn(nullptr);
+        return;
+    }
+    appLog("system panel: OpenControlPanel is missing in this firmware");
+    Message(ICON_INFORMATION, "Панель", "Прошивка не поддерживает системную панель", 3000);
 }
 
 void onTouch(int x, int y) {
@@ -1247,9 +1371,45 @@ void onTouch(int x, int y) {
         return;
     }
 
+    if (action >= A_STATUS_BASE && action < A_STATUS_BASE + 4) {
+        static const char *states[] = {"reading", "finished", "saved", "disliked"};
+        applyReaderStatus(states[action - A_STATUS_BASE]);
+        return;
+    }
+
     switch (action) {
         case A_READ_PREV: readerPrevPage(); break;
         case A_READ_NEXT: readerNextPage(); break;
+        case A_MENU:
+            g.screen = SC_READER_MENU;
+            refresh();
+            break;
+        case A_MENU_RESUME:
+            g.screen = SC_READER;
+            refresh();
+            break;
+        case A_MENU_TOC:
+            g.tocPage = (int)(g.rChapter / (size_t)tocRowsPerPage());
+            g.screen = SC_CHAPTERS;
+            refresh();
+            break;
+        case A_MENU_STATUS:
+            g.screen = SC_READER_STATUS;
+            refresh();
+            break;
+        case A_MENU_LIBRARY:
+            reportReadingProgress();
+            g.screen = g.works.empty() ? SC_HOME : SC_LIBRARY;
+            refresh();
+            break;
+        case A_MENU_BACK:
+            g.screen = SC_READER_MENU;
+            refresh();
+            break;
+        case A_MENU_EXIT_APP:
+            g.cfg.save();
+            CloseApp();
+            break;
         case A_READ_TOC:
             g.tocPage = (int)(g.rChapter / (size_t)tocRowsPerPage());
             g.screen = SC_CHAPTERS;
@@ -1431,6 +1591,31 @@ int handler(int type, int par1, int par2) {
             g.cfg.save();
             break;
 
+        case EVT_POINTERDOWN: {
+            int x = par1;
+            int y = par2;
+            if (x > g.width || y > g.height || (par2 == 0 && par1 > g.width)) {
+                x = par1 & 0xFFFF;
+                y = (par1 >> 16) & 0xFFFF;
+            }
+            g.touchStartY = y;
+            g.topZone = (y < TOP_SHADE_STRIP);
+            g.topSwipeDone = false;
+            break;
+        }
+
+        case EVT_POINTERMOVE: {
+            int y = par2;
+            if (g.topZone && !g.topSwipeDone && y - g.touchStartY >= 60) {
+                // Swipe down from the top: hand it to the system control panel.
+                g.topSwipeDone = true;
+                g.topZone = false;
+                appLog("gesture: open system panel");
+                openSystemPanel();
+            }
+            break;
+        }
+
         case EVT_POINTERUP: {
             int x = par1;
             int y = par2;
@@ -1439,6 +1624,22 @@ int handler(int type, int par1, int par2) {
                 x = par1 & 0xFFFF;
                 y = (par1 >> 16) & 0xFFFF;
             }
+            if (g.topSwipeDone) {
+                g.topSwipeDone = false;
+                g.topZone = false;
+                break;  // the swipe belonged to the system panel
+            }
+            if (g.topZone) {
+                g.topZone = false;
+                if (y - g.touchStartY >= 60) {
+                    appLog("gesture: open system panel");
+                    openSystemPanel();
+                }
+                break;  // the top strip is reserved for the system gesture
+            }
+            // Also covers firmwares that deliver only POINTERUP: taps in the strip
+            // never reach the app's hit map.
+            if (y < TOP_SHADE_STRIP) break;
             onTouch(x, y);
             break;
         }
@@ -1454,6 +1655,12 @@ int handler(int type, int par1, int par2) {
                     refresh();
                 } else if (g.screen == SC_CHAPTERS) {
                     g.screen = SC_READER;
+                    refresh();
+                } else if (g.screen == SC_READER_MENU) {
+                    g.screen = SC_READER;
+                    refresh();
+                } else if (g.screen == SC_READER_STATUS) {
+                    g.screen = SC_READER_MENU;
                     refresh();
                 } else {
                     g.screen = SC_HOME;

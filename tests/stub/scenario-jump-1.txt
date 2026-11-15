@@ -1,4 +1,5 @@
-# First run: read a few pages of work 2002, then leave (position is saved locally).
+# First run: read a few pages of work 2002, then leave via the centre menu
+# (position is saved locally).
 shot 01-home
 touch 600 560
 touch 600 200
@@ -11,5 +12,6 @@ touch 1000 800
 touch 1000 800
 touch 1000 800
 shot 04-reader-page
-touch 1080 1600
+touch 632 840
+touch 632 705
 shot 05-back-to-library

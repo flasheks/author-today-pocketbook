@@ -47,7 +47,7 @@ if [ "${STATIC_DEPS:-0}" = "1" ] || [ "${PORTABLE:-0}" = "1" ]; then
            -lssl -lcrypto -lpthread -ldl)
     EXTRA_CXX+=(-static-libstdc++ -static-libgcc)
 else
-    LINK+=(-lcurl -lssl -lcrypto -lpthread)
+    LINK+=(-lcurl -lssl -lcrypto -lpthread -ldl)
 fi
 if [ "${PORTABLE:-0}" = "1" ]; then
     RPATH+=(-Wl,-rpath,/mnt/ext1/system/lib/author.today

@@ -1,0 +1,15 @@
+# Swipe down from the very top must open the system control panel ("the shade")
+# on any screen; a plain tap in that strip must not trigger any app action.
+shot 01-home
+swipe 600 20 600 320
+shot 02-after-swipe
+
+# a tap inside the strip is ignored (no "touch ..." line in the log)
+touch 600 40
+shot 03-after-top-tap
+
+# the same from the library screen
+touch 600 400
+shot 04-library
+swipe 1200 10 1200 300
+shot 05-library-after-swipe

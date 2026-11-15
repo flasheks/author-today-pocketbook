@@ -378,6 +378,17 @@ void runScenario(iv_handler h) {
             if (strcmp(action, "touch") == 0) {
                 for (int i = 0; i < count; i++) h(EVT_POINTERUP, x, y);
             }
+        } else if (cmd.compare(0, 6, "swipe ") == 0) {
+            int x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+            sscanf(cmd.c_str(), "swipe %d %d %d %d", &x1, &y1, &x2, &y2);
+            fprintf(stderr, "[stub] swipe %d,%d -> %d,%d\n", x1, y1, x2, y2);
+            h(EVT_POINTERDOWN, x1, y1);
+            for (int step = 1; step <= 4; step++) {
+                int x = x1 + (x2 - x1) * step / 4;
+                int y = y1 + (y2 - y1) * step / 4;
+                h(EVT_POINTERMOVE, x, y);
+            }
+            h(EVT_POINTERUP, x2, y2);
         } else if (cmd.compare(0, 6, "event ") == 0) {
             int t = 0;
             sscanf(cmd.c_str(), "event %d", &t);
@@ -586,6 +597,11 @@ int DialogSynchro(int icon, const char *title, const char *text, const char *but
             text ? text : "", button1 ? button1 : "", button2 ? button2 : "",
             button3 ? button3 : "");
     return 1;  // "Открыть"
+}
+
+void OpenControlPanel(control_panel *ctx) {
+    (void)ctx;
+    fprintf(stderr, "[stub] OpenControlPanel (system shade)\n");
 }
 
 void CloseApp() {
