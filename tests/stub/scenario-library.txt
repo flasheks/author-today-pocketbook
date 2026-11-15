@@ -16,7 +16,7 @@ touch 300 1460
 shot 04-library-page1-again
 
 # tap the first row: it is marked downloaded, so the app must call OpenBook, not the network
-touch 600 200
+touch 600 300
 shot 05-after-open
 
 # back to home

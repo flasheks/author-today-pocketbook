@@ -1,0 +1,15 @@
+# Library shelf filter against the fake site: reading -> finished -> reading.
+shot 01-home
+touch 600 560
+touch 600 200
+touch 600 350
+touch 400 1600
+shot 02-library-reading
+
+# filter row: 4 buttons at y=120..210, the second one is "Прочитано"
+touch 480 165
+shot 03-library-finished
+
+# first button: back to "Читаю"
+touch 180 165
+shot 04-library-reading-again

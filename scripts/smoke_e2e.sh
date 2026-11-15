@@ -58,7 +58,7 @@ check "$APP_LOG" "OpenBook(" "the downloaded book was handed to the reader"
 check "$APP_LOG" "скачано" "the row is marked as downloaded"
 LOG="$WORK/home/system/author.today/debug.log"
 check "$LOG" "login ok" "login succeeded"
-check "$LOG" "library: ok, 2 works" "library parsed two works"
+check "$LOG" "library\[reading\]: ok, 2 works" "library parsed two works"
 check "$LOG" "download ok" "download stored"
 [ "$(ls -1 "$WORK"/shots/*.png 2>/dev/null | wc -l)" -ge 5 ] && echo "PASS screenshots" \
     || { echo "FAIL screenshots"; failures=$((failures+1)); }

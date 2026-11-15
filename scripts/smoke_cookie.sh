@@ -50,7 +50,7 @@ rc=$?
 [ "$rc" -eq 0 ] && echo "PASS app exit code" || { echo "FAIL app exit code ($rc)"; failures=$((failures+1)); }
 
 LOG="$WORK/home/system/author.today/debug.log"
-check "$LOG" "library: ok, 2 works" "cookie jar signed the app in"
+check "$LOG" "library\[reading\]: ok, 2 works" "cookie jar signed the app in"
 check "$WORK/server.log" "GET /home/library" "library request went out"
 check "$WORK/app.log" "Моя библиотека" "library screen was drawn"
 shots=$(ls -1 "$WORK/shots"/*.png 2>/dev/null | wc -l)

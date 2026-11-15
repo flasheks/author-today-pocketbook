@@ -46,40 +46,45 @@ LOGIN_PAGE = """<!DOCTYPE html><html><head><title>Вход</title></head><body>
 # mobile "Моя библиотека" shelf. Note there are no /work/ links here - the id is on
 # data-work-id, the title/author are plain divs, and the menu logs out with JS.
 # This is exactly the layout the app has to understand on the device.
-LIBRARY_TEMPLATE = """<!DOCTYPE html><html><head><title>Моя библиотека / Иван Читатель</title></head><body>
+# The same markup the real site serves to the app's PocketBook user agent: the
+# mobile "Моя библиотека" shelf. Ids live on data-work-id, titles/authors are plain
+# divs, and the shelf state sits in data-work. Shelves are selected by path:
+# /u/<login>/library/<state> (reading | saved | finished | disliked).
+WORKS = [
+    (2001, "Наследник уровня ХI", "Андрей Еслер, Сириус Дрейк", "reading"),
+    (2002, "Другая жизнь Ромы Гончарова 7", "Поток Нейтрино", "reading"),
+    (2003, "Прочитанная книга", "Иван Автор", "finished"),
+]
+
+LIBRARY_HEAD = """<!DOCTYPE html><html><head><title>Моя библиотека / Иван Читатель</title></head><body>
 <input name="__RequestVerificationToken" type="hidden" value="fake-csrf-42" />
 <div class="works shelf fixed-size-workcards">
-  <div class="workcard no-status" data-work-id="2001"
-       data-work='{"id":2001,"state":"@@STATE@@","isLiked":false,"marks":[],"format":"EBook"}'>
-    <div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">
-      <img src="cover-2001.jpg" alt="" class="cover-image ebook-cover-image" />
-    </div></div></div>
-    <div class="workcard-title">Наследник уровня ХI</div>
-    <div class="workcard-authors">Андрей Еслер, Сириус Дрейк</div>
-  </div>
-  <div class="workcard no-status" data-work-id="2002"
-       data-work='{"id":2002,"state":"@@STATE@@","isLiked":false,"marks":[],"format":"EBook"}'>
-    <div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">
-      <img src="cover-2002.jpg" alt="" class="cover-image ebook-cover-image" />
-    </div></div></div>
-    <div class="workcard-title">Другая жизнь Ромы Гончарова 7</div>
-    <div class="workcard-authors">Поток Нейтрино</div>
-  </div>
-</div>
+"""
+
+LIBRARY_TAIL = """</div>
 <div class="menu"><a href="#" onclick="app.logOff();">Выйти</a></div>
 </body></html>"""
 
 
+def library_page(state="reading"):
+    cards = []
+    for work_id, title, author, _state in WORKS:
+        if STATES.get(str(work_id), "reading") != state:
+            continue
+        cards.append(
+            '<div class="workcard no-status" data-work-id="%d" '
+            'data-work=\'{"id":%d,"state":"%s","isLiked":false,"marks":[],"format":"EBook"}\'>'
+            '<div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">'
+            '<img src="cover-%d.jpg" alt="" class="cover-image ebook-cover-image" /></div></div></div>'
+            "<div class=\"workcard-title\">%s</div>"
+            "<div class=\"workcard-authors\">%s</div></div>"
+            % (work_id, work_id, STATES.get(str(work_id), "reading"), work_id, title, author)
+        )
+    return LIBRARY_HEAD + "\n".join(cards) + LIBRARY_TAIL
+
+
 # Library states the fake site knows about; work/updateLibrary changes them.
-STATES = {"2001": "reading", "2002": "reading"}
-
-
-def library_page() -> str:
-    """Library HTML with the current states filled in."""
-    page = LIBRARY_TEMPLATE
-    for work_id in ("2001", "2002"):
-        page = page.replace("@@STATE@@", STATES.get(work_id, "reading"), 1)
-    return page.replace("@@STATE@@", "reading")
+STATES = {str(w[0]): w[3] for w in WORKS}
 
 
 # ---- online reader -----------------------------------------------------------
@@ -176,7 +181,17 @@ class Handler(BaseHTTPRequestHandler):
             if not self._authorised():
                 self._send(200, LOGIN_PAGE)
             else:
-                self._send(200, library_page())
+                # The real site redirects to the canonical shelf URL.
+                self._send(302, "", "text/html; charset=utf-8",
+                           {"Location": "/u/ivan/library"})
+        elif path.startswith("/u/") and "/library" in path:
+            if not self._authorised():
+                self._send(200, LOGIN_PAGE)
+            else:
+                state = path.rsplit("/", 1)[-1]
+                if state == "library":
+                    state = "reading"
+                self._send(200, library_page(state))
         elif path == "/work/download":
             if not self._authorised():
                 # The real site answers with a page instead of a file for anonymous users.

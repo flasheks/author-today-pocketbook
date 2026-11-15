@@ -38,7 +38,10 @@ void Config::init(const std::string &flashDir) {
 std::string Config::file(const std::string &name) const { return home + "/" + name; }
 
 std::string Config::cookiesPath() const { return file("cookies.txt"); }
-std::string Config::libraryCachePath() const { return file("library.tsv"); }
+std::string Config::libraryCachePath(const std::string &state) const {
+    if (state.empty() || state == "reading") return file("library.tsv");
+    return file("library-" + state + ".tsv");
+}
 std::string Config::libraryHtmlPath() const { return file("library.html"); }
 std::string Config::downloadedPath() const { return file("downloaded.tsv"); }
 std::string Config::debugLogPath() const { return file("debug.log"); }
@@ -62,6 +65,8 @@ void Config::load() {
         else if (key == "format") format = value;
         else if (key == "lastSync") lastSync = value;
         else if (key == "insecureTls") insecureTls = (value == "1" || value == "true");
+        else if (key == "libraryState" && !value.empty()) libraryState = value;
+        else if (key == "libraryBase") libraryBase = value;
     }
     if (format != "fb2" && format != "epub") format = "fb2";
 }
@@ -72,5 +77,7 @@ void Config::save() const {
     data += "format=" + format + "\n";
     data += "lastSync=" + lastSync + "\n";
     data += "insecureTls=" + std::string(insecureTls ? "1" : "0") + "\n";
+    data += "libraryState=" + libraryState + "\n";
+    data += "libraryBase=" + libraryBase + "\n";
     util::writeFile(file("config.ini"), data);
 }

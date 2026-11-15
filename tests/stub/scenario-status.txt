@@ -7,7 +7,7 @@ touch 400 1600
 shot 02-library
 
 # work 2002: downloads are refused, so the built-in reader opens
-touch 600 370
+touch 600 450
 shot 03-reader
 
 # flip to the end of the last chapter

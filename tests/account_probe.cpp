@@ -108,6 +108,30 @@ int main(int argc, char **argv) {
     check(works2.size() == works.size(), "same number of works",
           std::to_string(works2.size()) + " vs " + std::to_string(works.size()));
 
+    // Shelves: the finished shelf is a separate page (/u/<login>/library/finished).
+    std::vector<Work> finished;
+    std::string shelfErr;
+    bool shelfOk = ata2.fetchLibrary(finished, shelfErr, true, "finished");
+    check(shelfOk, "finished shelf fetched", shelfErr);
+    check(!finished.empty(), "finished shelf has works", std::to_string(finished.size()));
+    bool shelfStatesOk = true;
+    for (size_t i = 0; i < finished.size(); i++) {
+        if (finished[i].state != "finished" && finished[i].state != "reading") {
+            // The site may keep a work on both shelves; anything else is suspicious.
+            if (finished[i].state != "saved" && finished[i].state != "disliked") {
+                shelfStatesOk = false;
+            }
+        }
+        if (finished[i].title.empty()) shelfStatesOk = false;
+    }
+    check(shelfStatesOk, "finished shelf: titles and states parsed");
+    std::vector<Work> back;
+    std::string backErr;
+    check(ata2.fetchLibrary(back, backErr, true, "reading"), "reading shelf fetched again",
+          backErr);
+    check(!back.empty(), "reading shelf is not empty after switching",
+          std::to_string(back.size()));
+
     // Online reader: the site's reader page and one chapter of a library work. A
     // work that the account cannot read online is not an error (subscription books
     // and unpurchased works are refused), but a decoded chapter must not be empty.

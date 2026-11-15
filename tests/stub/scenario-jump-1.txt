@@ -5,7 +5,7 @@ touch 600 200
 touch 600 350
 touch 400 1600
 shot 02-library
-touch 600 370
+touch 600 450
 shot 03-reader
 touch 1000 800
 touch 1000 800

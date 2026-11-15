@@ -10,6 +10,10 @@ struct Config {
     std::string format;  // fb2 | epub
     std::string lastSync;
     bool insecureTls = false;  // opt-in fallback when the firmware has no CA bundle
+    // Library shelf the user looks at ("reading" by default) and the canonical
+    // shelf URL learned from the site, e.g. "/u/id30681446/library".
+    std::string libraryState = "reading";
+    std::string libraryBase;
 
     // flashDir is the reader's user partition (FLASHDIR from inkview.h, "/mnt/ext1").
     // Passing it explicitly keeps this module testable on a normal PC.
@@ -19,7 +23,8 @@ struct Config {
 
     std::string file(const std::string &name) const;
     std::string cookiesPath() const;
-    std::string libraryCachePath() const;
+    // One cache file per shelf; the reading shelf keeps the historical name.
+    std::string libraryCachePath(const std::string &state = "reading") const;
     std::string libraryHtmlPath() const;
     std::string downloadedPath() const;
     std::string debugLogPath() const;

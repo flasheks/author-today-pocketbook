@@ -12,6 +12,7 @@ struct Work {
     std::string id;
     std::string title;
     std::string author;
+    std::string state;       // library shelf: reading / saved / finished / disliked / none
     std::string localPath;   // non-empty when the book is already on the device
     bool downloaded() const { return !localPath.empty(); }
 };
@@ -31,9 +32,11 @@ public:
     void logout();
 
     // Parses /home/library. Falls back to the cached list when the network fails.
-    bool fetchLibrary(std::vector<Work> &works, std::string &err, bool network);
-    void loadCachedLibrary(std::vector<Work> &works) const;
-    void saveLibrary(const std::vector<Work> &works) const;
+    // state is the library shelf: reading (default) | saved | finished | disliked.
+    bool fetchLibrary(std::vector<Work> &works, std::string &err, bool network,
+                      const std::string &state = "reading");
+    void loadCachedLibrary(std::vector<Work> &works, const std::string &state = "reading") const;
+    void saveLibrary(const std::vector<Work> &works, const std::string &state = "reading") const;
 
     // Marks works that already have a file on the device (downloaded.tsv).
     void applyDownloadMarks(std::vector<Work> &works) const;

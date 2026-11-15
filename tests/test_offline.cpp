@@ -369,6 +369,16 @@ int main() {
           "other work state parsed", state);
     check(!AuthorToday::parseLibraryState(stateHtml, "999", state), "unknown work has no state");
 
+    std::vector<Work> stateWorks;
+    AuthorToday::parseLibraryHtml(stateHtml, stateWorks);
+    check(stateWorks.size() == 2, "state fixture parsed", std::to_string(stateWorks.size()));
+    if (stateWorks.size() == 2) {
+        check(stateWorks[0].state == "reading", "work keeps its shelf (reading)",
+              stateWorks[0].state);
+        check(stateWorks[1].state == "finished", "work keeps its shelf (finished)",
+              stateWorks[1].state);
+    }
+
     // ---- download marks survive a restart (cached list, no network) ----------
     util::writeFile(cfg.libraryCachePath(), "555\tКнига первая\tАвтор\n556\tКнига вторая\tАвтор\n");
     util::writeFile(cfg.books + "/at-b555.fb2", "<FictionBook/>");

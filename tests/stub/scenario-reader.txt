@@ -17,7 +17,7 @@ shot 03-library
 # second row = work 2002: download answers 200 with an empty body, the app asks
 # the work page, sees allowDownloads=false and offers the built-in reader.
 # The reader starts where the site says (chapterProgress 42.5% -> page 2).
-touch 600 370
+touch 600 450
 shot 04-reader
 
 # tap the right side of the text column: next page
@@ -29,7 +29,7 @@ touch 1080 1600
 shot 06-library-back
 
 # open the same work again: download is refused, the reader must restore the place
-touch 600 370
+touch 600 450
 shot 07-reader-restored
 
 # "Оглавление" button in the reader footer

@@ -39,6 +39,10 @@ enum Action {
     A_PAGE_PREV,
     A_PAGE_NEXT,
     A_ADD_BY_ID,
+    A_SHELF_READING,
+    A_SHELF_FINISHED,
+    A_SHELF_SAVED,
+    A_SHELF_DISLIKED,
     A_TOGGLE_FORMAT,
     A_TOGGLE_TLS,
     A_TO_DIAG,
@@ -65,6 +69,7 @@ struct AppState {
     std::string userName;
     std::string status;
     std::string diagNet;
+    std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -98,6 +103,7 @@ const char *kVersion = "1.0";
 const int MARGIN = 40;
 
 void refresh();
+void syncLibrary();
 void onIdTyped(char *value);
 void openReader(const Work &work);
 
@@ -291,6 +297,31 @@ void downloadWork(size_t index) {
     if (choice == 1) OpenBook(path.c_str(), "", 0);
 }
 
+std::string shelfLabel(const std::string &state) {
+    if (state == "finished") return "Прочитано";
+    if (state == "saved") return "Отложено";
+    if (state == "disliked") return "Не интересно";
+    return "Читаю";
+}
+
+// Switches the library shelf: cached list first (instant), then the site.
+void switchShelf(const std::string &state) {
+    if (g.libraryState == state) return;
+    g.libraryState = state;
+    g.cfg.libraryState = state;
+    g.cfg.save();
+    g.page = 0;
+    std::vector<Work> cached;
+    g.ata.loadCachedLibrary(cached, state);
+    g.ata.applyDownloadMarks(cached);
+    g.works = cached;
+    g.screen = SC_LIBRARY;
+    g.status = "Полка «" + shelfLabel(state) + "»: " + std::to_string((int)g.works.size()) +
+               " книг";
+    refresh();
+    syncLibrary();
+}
+
 void syncLibrary() {
     if (!g.ata.hasCookies() && g.loginField.empty()) {
         Message(ICON_WARNING, "Вход", "Сначала войдите в аккаунт author.today", 5000);
@@ -300,17 +331,18 @@ void syncLibrary() {
         refresh();
         return;
     }
-    showBusy("Библиотека", "Загружаем список с сайта…");
+    showBusy("Библиотека", "Полка «" + shelfLabel(g.libraryState) + "»…");
     std::vector<Work> works;
     std::string err;
-    bool ok = g.ata.fetchLibrary(works, err, true);
+    bool ok = g.ata.fetchLibrary(works, err, true, g.libraryState);
     g.works = works;
-    appLog(std::string("library: ") + (ok ? "ok" : "fail") + ", " +
+    appLog(std::string("library[") + g.libraryState + "]: " + (ok ? "ok" : "fail") + ", " +
            std::to_string((int)works.size()) + " works" + (err.empty() ? "" : ", " + err));
     if (ok) {
         g.screen = SC_LIBRARY;
         g.page = 0;
-        g.status = "Книг в библиотеке: " + std::to_string((int)g.works.size());
+        g.status = "Полка «" + shelfLabel(g.libraryState) + "»: " +
+                   std::to_string((int)g.works.size()) + " книг";
         refresh();
         return;
     }
@@ -699,6 +731,20 @@ void offerMarkFinished() {
         return;
     }
     appLog("status: marked finished");
+
+    // Reflect the change in the list we are showing: the work leaves the "reading"
+    // shelf and belongs to "finished".
+    for (size_t i = 0; i < g.works.size(); i++) {
+        if (g.works[i].id != workId) continue;
+        g.works[i].state = "finished";
+        if (g.libraryState != "finished") {
+            g.works.erase(g.works.begin() + (long)i);
+            g.page = ui::clampPage(g.page, ui::pageCount((int)g.works.size(), 1));
+        }
+        break;
+    }
+    g.ata.saveLibrary(g.works, g.libraryState);
+    refresh();
     Message(ICON_INFORMATION, "Статус", "Книга отмечена как «Прочитано»", 4000);
 }
 
@@ -847,7 +893,9 @@ void drawLogin() {
 }
 
 void drawLibrary() {
-    int listTop = 140;
+    int filterTop = 120;
+    int filterH = 90;
+    int listTop = filterTop + filterH + 16;
     int navHeight = 130;
     int perPage = ui::rowsPerPage(footerTop() - navHeight - listTop, 150);
     int pages = ui::pageCount((int)g.works.size(), perPage);
@@ -856,13 +904,35 @@ void drawLibrary() {
     std::string counter = std::to_string(g.page + 1) + "/" + std::to_string(pages);
     header("Моя библиотека", counter);
 
-    if (g.works.empty()) {
-        text(MARGIN, 300, g.width - 2 * MARGIN, 160,
-             "Список пуст. Нажмите «Обновить», чтобы загрузить библиотеку с сайта.", g.fontText,
-             DGRAY, ALIGN_CENTER | VALIGN_MIDDLE);
+    // Shelf filters: the same four states the site's library has.
+    struct ShelfButton {
+        const char *state;
+        const char *label;
+        int action;
+    };
+    const ShelfButton shelves[] = {
+        {"reading", "Читаю", A_SHELF_READING},
+        {"finished", "Прочитано", A_SHELF_FINISHED},
+        {"saved", "Отложено", A_SHELF_SAVED},
+        {"disliked", "Не интересно", A_SHELF_DISLIKED},
+    };
+    int count = (int)(sizeof(shelves) / sizeof(shelves[0]));
+    int gap = 12;
+    int shelfBw = (g.width - 2 * MARGIN - (count - 1) * gap) / count;
+    for (int i = 0; i < count; i++) {
+        bool active = g.libraryState == shelves[i].state;
+        button(MARGIN + i * (shelfBw + gap), filterTop, shelfBw, filterH, shelves[i].label,
+               shelves[i].action, active);
     }
 
-    int y = 140;
+    if (g.works.empty()) {
+        text(MARGIN, listTop + 120, g.width - 2 * MARGIN, 200,
+             "На полке «" + shelfLabel(g.libraryState) +
+                 "» пока нет книг. «Обновить» загрузит её с сайта.",
+             g.fontText, DGRAY, ALIGN_CENTER | VALIGN_TOP);
+    }
+
+    int y = listTop;
     int rowH = 150;
     int first = ui::firstIndex(g.page, perPage);
     for (int i = 0; i < perPage; i++) {
@@ -1206,6 +1276,10 @@ void onTouch(int x, int y) {
         }
         case A_TO_LIBRARY: goLibrary(); break;
         case A_SYNC: syncLibrary(); break;
+        case A_SHELF_READING: switchShelf("reading"); break;
+        case A_SHELF_FINISHED: switchShelf("finished"); break;
+        case A_SHELF_SAVED: switchShelf("saved"); break;
+        case A_SHELF_DISLIKED: switchShelf("disliked"); break;
         case A_TO_SETTINGS:
             g.screen = SC_SETTINGS;
             refresh();
@@ -1303,9 +1377,10 @@ int handler(int type, int par1, int par2) {
             g.fontReader = openReaderFont();
             g.initialized = true;
             g.loginField = g.cfg.login;
+            if (!g.cfg.libraryState.empty()) g.libraryState = g.cfg.libraryState;
             appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +
-                   g.cfg.home + " books=" + g.cfg.books);
-            g.ata.loadCachedLibrary(g.works);
+                   g.cfg.home + " books=" + g.cfg.books + " shelf=" + g.libraryState);
+            g.ata.loadCachedLibrary(g.works, g.libraryState);
             g.ata.applyDownloadMarks(g.works);
             if (!g.works.empty()) {
                 g.status = "Список из кэша: " + std::to_string((int)g.works.size()) + " книг";

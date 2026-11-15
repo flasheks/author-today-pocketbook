@@ -481,6 +481,17 @@ void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &w
             }
         }
         w.author = authors;
+
+        // Shelf state lives next to the card: data-work='{"state":"reading",...}'.
+        size_t statePos = html.find("\"state\":\"", windowStart);
+        if (statePos != std::string::npos && statePos < windowEnd) {
+            size_t valueStart = statePos + 9;  // strlen("\"state\":\"")
+            size_t valueEnd = html.find('"', valueStart);
+            if (valueEnd != std::string::npos && valueEnd < windowEnd) {
+                w.state = html.substr(valueStart, valueEnd - valueStart);
+            }
+        }
+        if (w.state.empty()) w.state = "reading";
         works.push_back(w);
     }
 }
@@ -527,44 +538,75 @@ std::string AuthorToday::downloadUrl(const std::string &id, const std::string &f
            "&trial=False&fileName=" + util::urlEncode(slug) + "&withoutImages=True";
 }
 
-bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool network) {
+// The site names shelves by path: /u/<login>/library/<state>, where state is
+// reading | saved | finished | disliked. "/home/library" redirects to the canonical
+// URL of the reading shelf, which tells us the base.
+std::string shelfUrl(const std::string &base, const std::string &state) {
+    if (state.empty() || state == "reading" || base.empty()) return base;
+    return base + "/" + state;
+}
+
+bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool network,
+                               const std::string &state) {
+    const std::string shelf = state.empty() ? "reading" : state;
     if (!network) {
-        loadCachedLibrary(works);
+        loadCachedLibrary(works, shelf);
         return !works.empty();
     }
-    HttpResult page = http_.get(std::string(kBase) + "/home/library");
+
+    std::string url;
+    if (cfg_.libraryBase.empty() || shelf == "reading") {
+        // Redirects to /u/<login>/library and gives us the base for other shelves.
+        url = std::string(kBase) + "/home/library";
+    } else {
+        std::string base = cfg_.libraryBase;
+        if (!base.empty() && base[0] == '/') base = std::string(kBase) + base;
+        url = shelfUrl(base, shelf);
+    }
+
+    HttpResult page = http_.get(url);
     if (!page.ok()) {
         err = page.error.empty() ? ("HTTP " + std::to_string(page.status)) : page.error;
-        log("library: " + err);
-        loadCachedLibrary(works);
+        log("library[" + shelf + "]: " + err);
+        loadCachedLibrary(works, shelf);
         return false;
     }
     if (!pageLooksLoggedIn(page)) {
         markAuthenticated(false);
         err = "Нужно войти в аккаунт author.today";
         log("library: not logged in (" + page.url + ")");
-        loadCachedLibrary(works);
+        loadCachedLibrary(works, shelf);
         return false;
     }
     markAuthenticated(true);
+
+    // Learn (or refresh) the canonical shelf base from the effective URL.
+    size_t u = page.url.find("/u/");
+    size_t lib = page.url.find("/library", u == std::string::npos ? 0 : u);
+    if (u != std::string::npos && lib != std::string::npos) {
+        cfg_.libraryBase = page.url.substr(u, lib + 8 - u);  // "/library" is 8 chars
+        if (shelf != "reading") {
+            // The page we just loaded is the reading shelf; fetch the requested one.
+            HttpResult shelfPage = http_.get(shelfUrl(cfg_.libraryBase, shelf));
+            if (shelfPage.ok() && pageLooksLoggedIn(shelfPage)) page = shelfPage;
+        }
+    }
+
     util::writeFile(cfg_.libraryHtmlPath(), page.body);
 
     std::vector<Work> parsed;
     parseLibraryHtml(page.body, parsed);
-
-    if (parsed.empty()) {
-        err = "В списке библиотеки нет книг (или сайт снова сменил разметку — "
-              "пришлите system/author.today/library.html)";
-        log("library: page parsed to 0 works, html saved");
-        loadCachedLibrary(works);
-        return false;
+    for (size_t i = 0; i < parsed.size(); i++) {
+        if (parsed[i].state.empty()) parsed[i].state = shelf;
     }
 
     applyDownloadMarks(parsed);
-
     works = parsed;
-    saveLibrary(works);
+    saveLibrary(works, shelf);
+    cfg_.libraryState = shelf;
     cfg_.lastSync = "обновлено только что";
+    log("library[" + shelf + "]: " + std::to_string((int)works.size()) + " works, base=" +
+        cfg_.libraryBase);
     return true;
 }
 
@@ -583,18 +625,19 @@ void AuthorToday::applyDownloadMarks(std::vector<Work> &works) const {
     }
 }
 
-void AuthorToday::saveLibrary(const std::vector<Work> &works) const {
+void AuthorToday::saveLibrary(const std::vector<Work> &works, const std::string &state) const {
     std::string data;
     for (size_t i = 0; i < works.size(); i++) {
-        data += works[i].id + "\t" + works[i].title + "\t" + works[i].author + "\n";
+        data += works[i].id + "\t" + works[i].title + "\t" + works[i].author + "\t" +
+                works[i].state + "\n";
     }
-    util::writeFile(cfg_.libraryCachePath(), data);
+    util::writeFile(cfg_.libraryCachePath(state), data);
 }
 
-void AuthorToday::loadCachedLibrary(std::vector<Work> &works) const {
+void AuthorToday::loadCachedLibrary(std::vector<Work> &works, const std::string &state) const {
     works.clear();
     std::string data;
-    if (!util::readFile(cfg_.libraryCachePath(), data)) return;
+    if (!util::readFile(cfg_.libraryCachePath(state), data)) return;
     std::vector<std::string> lines = util::splitLines(data);
     for (size_t i = 0; i < lines.size(); i++) {
         if (lines[i].empty()) continue;
@@ -607,8 +650,15 @@ void AuthorToday::loadCachedLibrary(std::vector<Work> &works) const {
             w.title = lines[i].substr(t1 + 1);
         } else {
             w.title = lines[i].substr(t1 + 1, t2 - t1 - 1);
-            w.author = lines[i].substr(t2 + 1);
+            size_t t3 = lines[i].find('\t', t2 + 1);
+            if (t3 == std::string::npos) {
+                w.author = lines[i].substr(t2 + 1);
+            } else {
+                w.author = lines[i].substr(t2 + 1, t3 - t2 - 1);
+                w.state = lines[i].substr(t3 + 1);
+            }
         }
+        if (w.state.empty()) w.state = state.empty() ? "reading" : state;
         works.push_back(w);
     }
 }
