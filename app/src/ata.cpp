@@ -246,7 +246,6 @@ const char *AuthorToday::baseUrl() { return kBase; }
 void AuthorToday::setup(const Config &cfg) {
     cfg_ = cfg;
     http_.configure(cfg_.cookiesPath(), "");
-    http_.setInsecureTls(cfg_.insecureTls);
 }
 
 bool AuthorToday::hasCookies() const {

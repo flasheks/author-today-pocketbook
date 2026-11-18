@@ -66,7 +66,6 @@ void Config::load() {
         if (key == "login") login = value;
         else if (key == "format") format = value;
         else if (key == "lastSync") lastSync = value;
-        else if (key == "insecureTls") insecureTls = (value == "1" || value == "true");
         else if (key == "libraryState" && !value.empty()) libraryState = value;
         else if (key == "libraryBase") libraryBase = value;
         else if (key == "readerFontFace") readerFontFace = value;
@@ -83,7 +82,6 @@ void Config::save() const {
     data += "login=" + login + "\n";
     data += "format=" + format + "\n";
     data += "lastSync=" + lastSync + "\n";
-    data += "insecureTls=" + std::string(insecureTls ? "1" : "0") + "\n";
     data += "libraryState=" + libraryState + "\n";
     data += "libraryBase=" + libraryBase + "\n";
     data += "readerFontFace=" + readerFontFace + "\n";

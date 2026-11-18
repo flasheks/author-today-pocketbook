@@ -56,7 +56,6 @@ enum Action {
     A_SHELF_SAVED,
     A_SHELF_DISLIKED,
     A_TOGGLE_FORMAT,
-    A_TOGGLE_TLS,
     A_LOGOUT,
     A_READ_PREV,
     A_READ_NEXT,
@@ -1387,13 +1386,6 @@ void drawSettings() {
     button(MARGIN + 320, y, 300, 100, "EPUB", A_TOGGLE_FORMAT, !fb2);
     y += 130;
 
-    text(MARGIN, y, g.width - 2 * MARGIN, 60, "TLS (нужно, если нет Wi-Fi с проверкой)", g.fontSmall,
-         DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
-    y += 60;
-    button(MARGIN, y, g.width - 2 * MARGIN, 100,
-           g.cfg.insecureTls ? "Непроверенный сертификат: включён" : "Непроверенный сертификат: выключен",
-           A_TOGGLE_TLS, g.cfg.insecureTls);
-    y += 130;
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Папка для книг: " + g.cfg.books, g.fontSmall,
          DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
@@ -1675,13 +1667,7 @@ void onTouch(int x, int y) {
             g.cfg.save();
             refresh();
             break;
-        case A_TOGGLE_TLS:
-            g.cfg.insecureTls = !g.cfg.insecureTls;
-            g.cfg.save();
-            g.ata.setup(g.cfg);
-            appLog(std::string("insecure tls: ") + (g.cfg.insecureTls ? "on" : "off"));
-            refresh();
-            break;
+
         case A_LOGOUT:
             g.ata.logout();
             g.userName.clear();

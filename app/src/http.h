@@ -30,7 +30,6 @@ public:
     // cookiePath is used both as CURLOPT_COOKIEFILE and CURLOPT_COOKIEJAR so the
     // session survives app restarts (RememberMe cookie from author.today).
     void configure(const std::string &cookiePath, const std::string &userAgent);
-    void setInsecureTls(bool insecure) { insecure_ = insecure; }
     void clearCookies();
 
     // Cookie state. curl writes the jar only when the handle is destroyed, which
@@ -53,7 +52,6 @@ private:
     std::string cookiePath_;
     std::string userAgent_;
     std::string caFile_;
-    bool insecure_ = false;
     bool initialized_ = false;
     // The firmware's libcurl already knows its own CA store and rejects an explicit
     // CURLOPT_CAINFO (curl 77 "problem with the SSL CA cert"), so the bundle shipped

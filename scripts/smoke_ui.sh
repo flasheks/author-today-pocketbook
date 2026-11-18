@@ -28,11 +28,11 @@ check "$LOG1" "Вход в author.today" "library without session opens login"
 check "$LOG1" "message(3,4000) Вход" "empty login shows a warning"
 check "$LOG1" "46 pt" "reader font stepper works"
 check "$LOG1" "Межстрочный интервал" "line spacing control is drawn"
-check "$LOG1" "Непроверенный сертификат: включён" "TLS toggle works"
+if grep -aq "Непроверенный сертификат" "$LOG1"; then echo "FAIL insecure TLS switch still on screen"; failures=$((failures+1)); else echo "PASS no insecure TLS switch on screen"; fi
 check "$LOG1" "Шрифт: NotoSerif" "system font selector applies a family"
 check "$LOG1" "OpenFontSelector(Шрифт чтения, , 0)" "font dialog is opened with an empty default name, not null"
 shots=$(ls -1 "$HOME/at-shots"/*.png 2>/dev/null | wc -l)
-[ "$shots" -ge 9 ] && echo "PASS screenshots ($shots)" || { echo "FAIL screenshots ($shots < 9)"; failures=$((failures+1)); }
+[ "$shots" -ge 8 ] && echo "PASS screenshots ($shots)" || { echo "FAIL screenshots ($shots < 8)"; failures=$((failures+1)); }
 
 echo
 echo "== scenario: seeded library, paging, opening a book =="

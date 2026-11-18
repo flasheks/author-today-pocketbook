@@ -38,7 +38,7 @@ STUB_OPENS=$(grep -ac 'OpenControlPanel' "$WORK/app.log" || true)
 [ "${STUB_OPENS:-0}" -ge 2 ] && echo "PASS OpenControlPanel called ($STUB_OPENS)" \
     || { echo "FAIL OpenControlPanel not called"; failures=$((failures+1)); }
 # A tap on the inert part of the strip must not trigger anything (A_BAR = 37).
-if grep -aq 'touch 600,32 -> 42' "$LOG"; then
+if grep -aq 'touch 600,32 -> 41' "$LOG"; then
     echo "PASS inert strip tap does nothing"
 else
     echo "FAIL inert strip tap was not the no-op action"; failures=$((failures+1))

@@ -1,7 +1,7 @@
 # Screen flow without an account, 1264x1680 layout from main.cpp.
 # 1) library without cookies must land on the login screen
 # 2) "Войти" with an empty login must stay on the screen and warn
-# 3) settings: reader font (size stepper and the system font selector), TLS switch
+# 3) settings: reader font (size stepper and the system font selector)
 
 shot 01-home
 
@@ -28,9 +28,6 @@ shot 05a-settings-font-size
 touch 600 646
 shot 05b-settings-font-face
 
-# TLS switch
-touch 600 1026
-shot 06-settings-tls
 
 touch 1100 1600
 shot 07-home-again

@@ -168,7 +168,7 @@ Http::Http() {
 // A certificate error means the built-in CA store is unusable here; then (and only
 // then) the shipped bundle is worth a second attempt.
 bool Http::shouldRetryWithCaFile(int curlCode) const {
-    if (insecure_ || useCaFile_ || caFileProvenBroken_ || caFile_.empty()) return false;
+    if (useCaFile_ || caFileProvenBroken_ || caFile_.empty()) return false;
     return curlCode == CURLE_PEER_FAILED_VERIFICATION || curlCode == CURLE_SSL_CACERT_BADFILE;
 }
 
@@ -267,10 +267,8 @@ void Http::applyCommon(const std::string &url) {
         curl_easy_setopt(c, CURLOPT_COOKIEFILE, cookiePath_.c_str());
         curl_easy_setopt(c, CURLOPT_COOKIEJAR, cookiePath_.c_str());
     }
-    if (insecure_) {
-        curl_easy_setopt(c, CURLOPT_SSL_VERIFYPEER, 0L);
-        curl_easy_setopt(c, CURLOPT_SSL_VERIFYHOST, 0L);
-    } else if (useCaFile_ && !caFile_.empty()) {
+    // Certificates are always verified: there is no "ignore TLS errors" switch.
+    if (useCaFile_ && !caFile_.empty()) {
         curl_easy_setopt(c, CURLOPT_CAINFO, caFile_.c_str());
     }
 }
