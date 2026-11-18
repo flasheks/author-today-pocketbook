@@ -1055,7 +1055,11 @@ void drawLibrary() {
     int filterTop = 176;
     int filterH = 90;
     int listTop = filterTop + filterH + 16;
-    int navHeight = 130;
+    // The paging row is needed only when the list does not fit on one page; without it
+    // the list gets the space back.
+    int perPageWide = ui::rowsPerPage(footerTop() - listTop, 150);
+    bool needNav = ui::pageCount((int)g.works.size(), perPageWide) > 1;
+    int navHeight = needNav ? 130 : 0;
     int perPage = ui::rowsPerPage(footerTop() - navHeight - listTop, 150);
     int pages = ui::pageCount((int)g.works.size(), perPage);
     g.page = ui::clampPage(g.page, pages);
@@ -1119,24 +1123,28 @@ void drawLibrary() {
     button(MARGIN, fy, bw, 100, "Обновить", A_SYNC, true);
     button(MARGIN + bw + 20, fy, bw, 100, "Назад", A_BACK, false);
 
-    // Row above the footer: "Предыдущая" | page numbers | "Следующая".
-    int navY = fy - 130;
-    int stepW = 220;
-    button(MARGIN, navY, stepW, 90, "Предыдущая", A_PAGE_PREV, false);
-    button(g.width - MARGIN - stepW, navY, stepW, 90, "Следующая", A_PAGE_NEXT, false);
+    // Row above the footer (only for a multi-page list):
+    // "Предыдущая" | page numbers of one fixed size | "Следующая".
+    if (needNav) {
+        int navY = fy - 130;
+        int stepW = 220;
+        button(MARGIN, navY, stepW, 90, "Предыдущая", A_PAGE_PREV, false);
+        button(g.width - MARGIN - stepW, navY, stepW, 90, "Следующая", A_PAGE_NEXT, false);
 
-    int numbersX = MARGIN + stepW + 20;
-    int numbersW = g.width - 2 * MARGIN - 2 * stepW - 40;
-    if (pages > 0) {
+        int numbersX = MARGIN + stepW + 20;
+        int numbersW = g.width - 2 * MARGIN - 2 * stepW - 40;
         int visible = pages < 5 ? pages : 5;
         int first = g.page - visible / 2;
         if (first < 0) first = 0;
         if (first > pages - visible) first = pages - visible;
-        int numberW = (numbersW - (visible - 1) * 8) / visible;
+        const int numberW = 110;
+        const int numberGap = 8;
+        int total = visible * numberW + (visible - 1) * numberGap;
+        int startX = numbersX + (numbersW - total) / 2;
         for (int i = 0; i < visible; i++) {
             int number = first + i;  // zero-based
             std::string label = std::to_string(number + 1);
-            button(numbersX + i * (numberW + 8), navY, numberW, 90, label,
+            button(startX + i * (numberW + numberGap), navY, numberW, 90, label,
                    A_PAGE_NUM_BASE + number, number == g.page, g.fontSmall);
         }
     }

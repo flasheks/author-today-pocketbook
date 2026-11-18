@@ -74,6 +74,7 @@ check "$APP_LOG" "Читать здесь" "the app offered to read online"
 # Justified lines are drawn word by word, so the phrase is no longer one call.
 check "$APP_LOG" "проверка" "chapter text is drawn on screen"
 check "$APP_LOG" "пагинации" "line is drawn word by word (justification)"
+check_not "$APP_LOG" "Предыдущая" "no paging row when the list has a single page"
 check "$APP_LOG" "стр." "page counter is in the bottom bar"
 check "$APP_LOG" "SetPanelType(10)" "framebuffer offset is disabled for our canvas"
 check "$LOG" "bar_y=1610" "chapter strip is laid out at the bottom"
