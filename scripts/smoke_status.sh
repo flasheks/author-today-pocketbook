@@ -36,7 +36,7 @@ for _ in $(seq 1 40); do
 done
 
 echo ">> running the reader to the end"
-HOME="$WORK/home" AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-status.txt" \
+HOME="$WORK/home" AT_DEBUG=1 AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-status.txt" \
 AT_KEYBOARD_TEXTS='me@example.com|secret-pass' \
 LD_LIBRARY_PATH="$WORK:$SYSROOT/usr/lib" \
     "$QEMU" -L "$SYSROOT" "$ROOT/build/author.today.lab.app" > "$WORK/app.log" 2>&1

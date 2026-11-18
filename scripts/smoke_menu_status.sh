@@ -31,7 +31,7 @@ trap 'kill "$SERVER_PID" 2>/dev/null' EXIT
 for _ in $(seq 1 40); do grep -aq LISTENING "$WORK/server.log" && break; sleep 0.1; done
 
 echo ">> running the menu scenario"
-HOME="$WORK/home" AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-menu-status.txt" \
+HOME="$WORK/home" AT_DEBUG=1 AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-menu-status.txt" \
 AT_KEYBOARD_TEXTS='me@example.com|secret-pass' \
 LD_LIBRARY_PATH="$WORK:$SYSROOT/usr/lib" \
     "$QEMU" -L "$SYSROOT" "$ROOT/build/author.today.lab.app" > "$WORK/app.log" 2>&1

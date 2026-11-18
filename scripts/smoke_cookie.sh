@@ -43,7 +43,7 @@ for _ in $(seq 1 40); do
 done
 
 echo ">> running the app, only pressing 'My library'"
-HOME="$WORK/home" AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-cookie.txt" \
+HOME="$WORK/home" AT_DEBUG=1 AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-cookie.txt" \
 LD_LIBRARY_PATH="$WORK:$SYSROOT/usr/lib" \
     "$QEMU" -L "$SYSROOT" "$ROOT/build/author.today.lab.app" > "$WORK/app.log" 2>&1
 rc=$?

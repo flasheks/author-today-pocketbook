@@ -24,7 +24,7 @@ PATH="$SDK/usr/bin:$PATH" LD_LIBRARY_PATH="$SDK/usr/lib" \
     "$ROOT/tests/stub/inkview_stub.cpp" -o "$WORK/libinkview.so"
 
 echo ">> running the shade scenario"
-HOME="$WORK/home" AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-shade.txt" \
+HOME="$WORK/home" AT_DEBUG=1 AT_SHOTS="$WORK/shots" AT_SCENARIO="$ROOT/tests/stub/scenario-shade.txt" \
 LD_LIBRARY_PATH="$WORK:$SYSROOT/usr/lib" \
     "$QEMU" -L "$SYSROOT" "$ROOT/build/author.today.lab.app" > "$WORK/app.log" 2>&1
 rc=$?

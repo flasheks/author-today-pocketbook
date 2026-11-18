@@ -97,6 +97,7 @@ struct AppState {
     std::string diagNet;
     std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
     bool settingsFromReader = false;  // "Назад" in Settings returns to the book
+    bool debug = false;               // verbose log + screen capture (a "debug" file)
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -152,6 +153,11 @@ void appLog(const std::string &line) {
     strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
     fprintf(f, "[%s] app: %s\n", stamp, line.c_str());
     fclose(f);
+}
+// Verbose diagnostics (touches, events, layout, captures) are written only when a
+// "debug" file exists in the state directory: a release build keeps a quiet log.
+void appDebug(const std::string &line) {
+    if (g.debug) appLog(line);
 }
 
 ifont *openFontSafe(const char *name, int size) {
@@ -277,7 +283,7 @@ bool ensureNetwork(bool interactive) {
     if (info && info->connected) return true;
 
     if (IsFlightModeEnabled()) {
-        appLog("network: flight mode is on");
+        appDebug("network: flight mode is on");
         if (interactive) {
             Message(ICON_WARNING, "Wi-Fi",
                     "Включён режим полёта. Отключите его в настройках ридера и повторите.", 6000);
@@ -285,7 +291,7 @@ bool ensureNetwork(bool interactive) {
         return false;
     }
 
-    appLog("network: connecting");
+    appDebug("network: connecting");
     if (interactive) {
         NetConnect2(nullptr, 1);  // system hourglass while connecting
     } else {
@@ -294,7 +300,7 @@ bool ensureNetwork(bool interactive) {
 
     info = NetInfo();
     if (info && info->connected) {
-        appLog(std::string("network: connected to ") + info->name);
+        appDebug(std::string("network: connected to ") + info->name);
         return true;
     }
 
@@ -618,7 +624,7 @@ void relayoutReader() {
     g.rLines = reader::wrapText(g.rText, g.width - 2 * MARGIN, readerIndent(), measure);
     g.rPages = reader::paginate(g.rLines, readerLinesPerPage());
     if (g.rPage >= g.rPages.size()) g.rPage = g.rPages.size() - 1;
-    appLog("reader layout: " + std::to_string(g.width) + "x" + std::to_string(g.height) +
+    appDebug("reader layout: " + std::to_string(g.width) + "x" + std::to_string(g.height) +
            " lines/page=" + std::to_string(readerLinesPerPage()) +
            " bar_y=" + std::to_string(g.height - READER_FOOT));
 }
@@ -645,7 +651,7 @@ void reportReadingProgress() {
                                    : 0.0;
     if (g.ata.reportReadingProgress(g.rBook, g.rBook.chapters[g.rChapter].id, chapterPercent,
                                     workPercent)) {
-        appLog("reader: progress reported");
+        appDebug("reader: progress reported");
     }
 }
 
@@ -692,9 +698,9 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
         std::string nextText;
         std::string nextErr;
         if (g.ata.fetchReaderChapter(g.rBook, g.rBook.chapters[index + 1].id, nextText, nextErr)) {
-            appLog("prefetched chapter " + g.rBook.chapters[index + 1].id);
+            appDebug("prefetched chapter " + g.rBook.chapters[index + 1].id);
         } else {
-            appLog("prefetch failed: " + nextErr);
+            appDebug("prefetch failed: " + nextErr);
         }
     }
     return true;
@@ -729,7 +735,7 @@ void adjustReaderFont(int delta) {
     if (size > 80) size = 80;
     if (size == g.cfg.readerFontSize) return;
     g.cfg.readerFontSize = size;
-    appLog("font size: " + std::to_string(size) + " pt");
+    appDebug("font size: " + std::to_string(size) + " pt");
     applyReaderStyleChange();
 }
 
@@ -739,7 +745,7 @@ void adjustReaderSpacing(int delta) {
     if (spacing > 200) spacing = 200;
     if (spacing == g.cfg.readerLineSpacing) return;
     g.cfg.readerLineSpacing = spacing;
-    appLog("line spacing: " + std::to_string(spacing) + "%");
+    appDebug("line spacing: " + std::to_string(spacing) + "%");
     applyReaderStyleChange();
 }
 
@@ -1408,6 +1414,7 @@ void drawSettings() {
 void captureScreen(const char *tag) {
     static time_t lastTime = 0;
     static std::string lastTag;
+    if (!g.debug) return;  // release builds do not write screen dumps
     if (!util::fileExists(g.cfg.home + "/capture")) return;
     time_t now = time(nullptr);
     if (now == lastTime && lastTag == tag) return;
@@ -1417,7 +1424,7 @@ void captureScreen(const char *tag) {
     if (!screen) return;
     std::string path = g.cfg.home + "/screen-" + tag + ".png";
     int ok = SavePNG(path.c_str(), screen);
-    appLog("capture " + path + (ok == 0 ? " ok" : " failed"));
+    appDebug("capture " + path + (ok == 0 ? " ok" : " failed"));
 }
 
 void refresh() {
@@ -1483,7 +1490,7 @@ void openSystemPanel() {
 
 void onTouch(int x, int y) {
     int action = hitTest(x, y);
-    appLog("touch " + std::to_string(x) + "," + std::to_string(y) + " -> " +
+    appDebug("touch " + std::to_string(x) + "," + std::to_string(y) + " -> " +
            std::to_string(action));
     if (action == A_NONE) {
         // A resumed app or a dialog can leave the hit map older than the visible screen
@@ -1492,7 +1499,7 @@ void onTouch(int x, int y) {
         // redraw happened.
         refresh();
         action = hitTest(x, y);
-        appLog("retry -> " + std::to_string(action));
+        appDebug("retry -> " + std::to_string(action));
         if (action == A_NONE) return;
     }
 
@@ -1575,7 +1582,7 @@ void onTouch(int x, int y) {
         case A_LINE_MINUS: adjustReaderSpacing(-5); break;
         case A_LINE_PLUS: adjustReaderSpacing(5); break;
         case A_SYSTEM_PANEL:
-            appLog("system panel: opened from the status bar");
+            appDebug("system panel: opened from the status bar");
             openSystemPanel();
             break;
         case A_BAR:
@@ -1701,6 +1708,7 @@ int handler(int type, int par1, int par2) {
             g.fontSmall = openFontSafe(DEFAULTFONT, 30);
             g.fontReader = openReaderFont();
             g.initialized = true;
+            g.debug = getenv("AT_DEBUG") != nullptr || util::fileExists(g.cfg.home + "/debug");
             g.loginField = g.cfg.login;
             if (!g.cfg.libraryState.empty()) g.libraryState = g.cfg.libraryState;
             appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +
@@ -1709,11 +1717,11 @@ int handler(int type, int par1, int par2) {
             // The firmware may show our canvas shifted by the status panel height (the
             // bottom rows then wrap to the top). We draw our own status strip, so ask
             // for an unshifted framebuffer - otherwise the chapter line lands on top.
-            appLog("panel: type=" + std::to_string(GetPanelType()) +
+            appDebug("panel: type=" + std::to_string(GetPanelType()) +
                    " height=" + std::to_string(PanelHeight()) +
                    " fb_offset=" + std::to_string(PanelHeightFBOffset()));
             SetPanelType(PANEL_ENABLED | PANEL_NO_FB_OFFSET);
-            appLog("panel after: type=" + std::to_string(GetPanelType()) +
+            appDebug("panel after: type=" + std::to_string(GetPanelType()) +
                    " height=" + std::to_string(PanelHeight()) +
                    " fb_offset=" + std::to_string(PanelHeightFBOffset()));
             g.ata.loadCachedLibrary(g.works, g.libraryState);
@@ -1729,11 +1737,11 @@ int handler(int type, int par1, int par2) {
             break;
 
         case EVT_NET_CONNECTED:
-            appLog("network: connected event");
+            appDebug("network: connected event");
             break;
 
         case EVT_NET_DISCONNECTED:
-            appLog("network: disconnected event");
+            appDebug("network: disconnected event");
             break;
 
         case EVT_SHOW:
@@ -1743,19 +1751,19 @@ int handler(int type, int par1, int par2) {
         case EVT_FOREGROUND:
             // The reader resumes apps instead of restarting them; rebuild the screen
             // and the hit map so touches match what is on display.
-            appLog("foreground");
+            appDebug("foreground");
             refresh();
             break;
 
         case EVT_BACKGROUND:
-            appLog("background");
+            appDebug("background");
             g.cfg.save();
             break;
 
         case EVT_ORIENTATION:
             g.width = ScreenWidth();
             g.height = ScreenHeight();
-            appLog("orientation " + std::to_string(g.width) + "x" + std::to_string(g.height));
+            appDebug("orientation " + std::to_string(g.width) + "x" + std::to_string(g.height));
             // Re-flow the chapter for the new column width, keeping the place in the text.
             if (g.screen == SC_READER && !g.rLines.empty()) {
                 double percent = readerChapterPercent();
@@ -1783,7 +1791,7 @@ int handler(int type, int par1, int par2) {
             break;
         }
         case EVT_KEYPRESS:
-            appLog("key 0x" + std::to_string(par1));
+            appDebug("key 0x" + std::to_string(par1));
             if (par1 == IV_KEY_BACK || par1 == IV_KEY_HOME) {
                 if (g.screen == SC_HOME) {
                     CloseApp();

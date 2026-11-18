@@ -50,7 +50,7 @@ if [ "${AT_SEED:-}" = "1" ]; then
 fi
 
 echo ">> running under qemu-arm (scenario: $SCENARIO)"
-HOME="$STUB/home" AT_SHOTS="$SHOTS" AT_SCENARIO="$SCENARIO" \
+HOME="$STUB/home" AT_SHOTS="$SHOTS" AT_SCENARIO="$SCENARIO" AT_DEBUG=1 \
 LD_LIBRARY_PATH="$STUB:$SYSROOT/usr/lib" \
     "$QEMU" -L "$SYSROOT" "$ROOT/build/author.today.app"
 

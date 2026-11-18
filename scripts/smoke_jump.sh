@@ -26,7 +26,7 @@ PATH="$SDK/usr/bin:$PATH" LD_LIBRARY_PATH="$SDK/usr/lib" \
     "$ROOT/tests/stub/inkview_stub.cpp" -o "$WORK/libinkview.so"
 
 run_app() { # run_app <scenario> <app-log>
-    HOME="$WORK/home" AT_SHOTS="$WORK/shots" AT_SCENARIO="$1" \
+    HOME="$WORK/home" AT_DEBUG=1 AT_SHOTS="$WORK/shots" AT_SCENARIO="$1" \
     AT_KEYBOARD_TEXTS='me@example.com|secret-pass' \
     LD_LIBRARY_PATH="$WORK:$SYSROOT/usr/lib" \
         "$QEMU" -L "$SYSROOT" "$ROOT/build/author.today.lab.app" > "$2" 2>&1
