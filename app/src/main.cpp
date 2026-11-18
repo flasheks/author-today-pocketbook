@@ -1352,7 +1352,7 @@ void drawSettings() {
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Шрифт чтения", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
     y += 60;
-    button(MARGIN, y, stepperW, 100, "−", A_FONT_MINUS, false);
+    button(MARGIN, y, stepperW, 100, "-", A_FONT_MINUS, false);
     text(MARGIN + stepperW, y, g.width - 2 * MARGIN - 2 * stepperW, 100,
          std::to_string(g.cfg.readerFontSize) + " pt", g.fontText, BLACK,
          ALIGN_CENTER | VALIGN_MIDDLE);
@@ -1362,7 +1362,7 @@ void drawSettings() {
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Межстрочный интервал", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
     y += 60;
-    button(MARGIN, y, stepperW, 100, "−", A_LINE_MINUS, false);
+    button(MARGIN, y, stepperW, 100, "-", A_LINE_MINUS, false);
     char spacing[16];
     snprintf(spacing, sizeof(spacing), "%.2f", g.cfg.readerLineSpacing / 100.0);
     text(MARGIN + stepperW, y, g.width - 2 * MARGIN - 2 * stepperW, 100, spacing, g.fontText,
