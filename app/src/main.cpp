@@ -176,16 +176,20 @@ ifont *openReaderFont() {
     return font;
 }
 
+void onReaderFontTimer();  // declared before onReaderFontSelected uses it
+
 // The system font dialog chosen in Settings: remember the family and reflow.
 void onReaderFontSelected(char *fontr, char *fontb, char *fonti, char *fontbi) {
     (void)fontb;
     (void)fonti;
     (void)fontbi;
-    if (!fontr || !*fontr) return;
-    g.cfg.readerFontFace = fontr;
+    if (!fontr) return;
+    g.cfg.readerFontFace = fontr;  // an empty name means the built-in default
     g.cfg.save();
     appLog("reader font: " + std::string(fontr));
-    applyReaderStyleChange();
+    // Reflow from a timer, not from the dialog callback: redrawing while the system
+    // dialog is still closing is not safe on this firmware.
+    SetWeakTimer("reader_font", onReaderFontTimer, 150);
 }
 
 // ---------------------------------------------------------------- primitives
@@ -214,11 +218,12 @@ void text(int x, int y, int w, int h, const std::string &s, ifont *font, int col
     DrawTextRect(x, y, w, h, const_cast<char *>(s.c_str()), flags);
 }
 
-void button(int x, int y, int w, int h, const std::string &label, int action, bool filled) {
+void button(int x, int y, int w, int h, const std::string &label, int action, bool filled,
+            ifont *forcedFont = nullptr) {
     DrawRect(x, y, w, h, BLACK);
     if (filled) FillArea(x + 3, y + 3, w - 6, h - 6, BLACK);
-    ifont *font = g.fontText;
-    if (font) {
+    ifont *font = forcedFont ? forcedFont : g.fontText;
+    if (!forcedFont && font) {
         SetFont(font, BLACK);
         if (StringWidth(label.c_str()) > w - 24) font = g.fontSmall;
     }
@@ -712,6 +717,12 @@ void applyReaderStyleChange() {
     refresh();
 }
 
+// Applied from a timer after the system font dialog closes.
+void onReaderFontTimer() {
+    ClearTimer(onReaderFontTimer);
+    applyReaderStyleChange();
+}
+
 void adjustReaderFont(int delta) {
     int size = g.cfg.readerFontSize + delta;
     if (size < 28) size = 28;
@@ -1069,8 +1080,9 @@ void drawLibrary() {
     int shelfBw = (g.width - 2 * MARGIN - (count - 1) * gap) / count;
     for (int i = 0; i < count; i++) {
         bool active = g.libraryState == shelves[i].state;
+        // One font for the whole row: short labels must not look bigger than long ones.
         button(MARGIN + i * (shelfBw + gap), filterTop, shelfBw, filterH, shelves[i].label,
-               shelves[i].action, active);
+               shelves[i].action, active, g.fontSmall);
     }
 
     if (g.works.empty()) {
@@ -1529,9 +1541,10 @@ void onTouch(int x, int y) {
             refresh();
             break;
         case A_FONT_PICK:
-            OpenFontSelector("Шрифт чтения",
-                             g.cfg.readerFontFace.empty() ? nullptr : g.cfg.readerFontFace.c_str(),
-                             0, onReaderFontSelected);
+            // An empty name means "the default font"; a null pointer crashes the
+            // firmware's dialog.
+            OpenFontSelector("Шрифт чтения", g.cfg.readerFontFace.c_str(), 0,
+                             onReaderFontSelected);
             break;
         case A_FONT_MINUS: adjustReaderFont(-2); break;
         case A_FONT_PLUS: adjustReaderFont(2); break;

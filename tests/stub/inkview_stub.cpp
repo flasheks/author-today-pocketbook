@@ -610,6 +610,21 @@ int PanelHeight() { return 0; }
 int PanelHeightFBOffset() { return 0; }
 
 
+// Weak timers: fired at once so the UI code path stays synchronous in the stub.
+static iv_timerproc g_weakTimer = nullptr;
+
+void SetWeakTimer(const char *name, iv_timerproc tproc, int ms) {
+    (void)name;
+    (void)ms;
+    fprintf(stderr, "[stub] SetWeakTimer(%s, %d)\n", name ? name : "", ms);
+    g_weakTimer = tproc;
+    if (tproc) tproc();
+}
+
+void ClearTimer(iv_timerproc tproc) {
+    if (g_weakTimer == tproc) g_weakTimer = nullptr;
+}
+
 void OpenFontSelector(const char *title, const char *font, int with_size,
                       iv_fontselecthandler hproc) {
     fprintf(stderr, "[stub] OpenFontSelector(%s, %s, %d)\n", title ? title : "",
