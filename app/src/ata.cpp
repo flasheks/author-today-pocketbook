@@ -554,50 +554,83 @@ bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool 
         return !works.empty();
     }
 
-    std::string url;
-    if (cfg_.libraryBase.empty() || shelf == "reading") {
-        // Redirects to /u/<login>/library and gives us the base for other shelves.
-        url = std::string(kBase) + "/home/library";
-    } else {
-        std::string base = cfg_.libraryBase;
-        if (!base.empty() && base[0] == '/') base = std::string(kBase) + base;
-        url = shelfUrl(base, shelf);
-    }
-
-    HttpResult page = http_.get(url);
-    if (!page.ok()) {
-        err = page.error.empty() ? ("HTTP " + std::to_string(page.status)) : page.error;
-        log("library[" + shelf + "]: " + err);
-        loadCachedLibrary(works, shelf);
-        return false;
-    }
-    if (!pageLooksLoggedIn(page)) {
-        markAuthenticated(false);
-        err = "Нужно войти в аккаунт author.today";
-        log("library: not logged in (" + page.url + ")");
-        loadCachedLibrary(works, shelf);
-        return false;
-    }
-    markAuthenticated(true);
-
-    // Learn (or refresh) the canonical shelf base from the effective URL.
-    size_t u = page.url.find("/u/");
-    size_t lib = page.url.find("/library", u == std::string::npos ? 0 : u);
-    if (u != std::string::npos && lib != std::string::npos) {
-        cfg_.libraryBase = page.url.substr(u, lib + 8 - u);  // "/library" is 8 chars
-        if (shelf != "reading") {
-            // The page we just loaded is the reading shelf; fetch the requested one.
-            HttpResult shelfPage = http_.get(shelfUrl(cfg_.libraryBase, shelf));
-            if (shelfPage.ok() && pageLooksLoggedIn(shelfPage)) page = shelfPage;
+    // 1) Make sure we know the canonical shelf URL: "/home/library" redirects to
+    //    /u/<login>/library and tells us the base for every other shelf.
+    if (cfg_.libraryBase.empty()) {
+        HttpResult first = http_.get(std::string(kBase) + "/home/library");
+        if (!first.ok()) {
+            err = first.error.empty() ? ("HTTP " + std::to_string(first.status)) : first.error;
+            log("library: " + err);
+            loadCachedLibrary(works, shelf);
+            return false;
+        }
+        if (!pageLooksLoggedIn(first)) {
+            markAuthenticated(false);
+            err = "Нужно войти в аккаунт author.today";
+            log("library: not logged in (" + first.url + ")");
+            loadCachedLibrary(works, shelf);
+            return false;
+        }
+        size_t u = first.url.find("/u/");
+        size_t lib = first.url.find("/library", u == std::string::npos ? 0 : u);
+        if (u != std::string::npos && lib != std::string::npos) {
+            cfg_.libraryBase = first.url.substr(u, lib + 8 - u);  // "/library" = 8 chars
         }
     }
 
-    util::writeFile(cfg_.libraryHtmlPath(), page.body);
+    std::string base = cfg_.libraryBase;
+    if (!base.empty() && base[0] == '/') base = std::string(kBase) + base;
+    if (base.empty()) base = std::string(kBase) + "/home/library";
 
+    // 2) Fetch the shelf page by page: the site shows 30 works per page and links the
+    //    next one as "?page=N". The "all" shelf is a normal shelf with that name.
+    const int kMaxPages = 10;
     std::vector<Work> parsed;
-    parseLibraryHtml(page.body, parsed);
-    for (size_t i = 0; i < parsed.size(); i++) {
-        if (parsed[i].state.empty()) parsed[i].state = shelf;
+    HttpResult page;
+    for (int number = 1; number <= kMaxPages; number++) {
+        std::string url = shelfUrl(base, shelf);
+        if (number > 1) url += "?page=" + std::to_string(number);
+        page = http_.get(url);
+        if (!page.ok()) {
+            if (number == 1) {
+                err = page.error.empty() ? ("HTTP " + std::to_string(page.status)) : page.error;
+                log("library[" + shelf + "]: " + err);
+                loadCachedLibrary(works, shelf);
+                return false;
+            }
+            break;  // keep what we already have
+        }
+        if (!pageLooksLoggedIn(page)) {
+            if (number == 1) {
+                markAuthenticated(false);
+                err = "Нужно войти в аккаунт author.today";
+                log("library: not logged in (" + page.url + ")");
+                loadCachedLibrary(works, shelf);
+                return false;
+            }
+            break;
+        }
+        markAuthenticated(true);
+        if (number == 1) util::writeFile(cfg_.libraryHtmlPath(), page.body);
+
+        std::vector<Work> chunk;
+        parseLibraryHtml(page.body, chunk);
+        size_t added = 0;
+        for (size_t i = 0; i < chunk.size(); i++) {
+            bool seen = false;
+            for (size_t k = 0; k < parsed.size(); k++) {
+                if (parsed[k].id == chunk[i].id) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (seen) continue;
+            if (chunk[i].state.empty()) chunk[i].state = shelf;
+            parsed.push_back(chunk[i]);
+            added++;
+        }
+        bool hasNext = page.body.find("?page=" + std::to_string(number + 1)) != std::string::npos;
+        if (added == 0 || !hasNext) break;
     }
 
     applyDownloadMarks(parsed);
@@ -609,7 +642,6 @@ bool AuthorToday::fetchLibrary(std::vector<Work> &works, std::string &err, bool 
         cfg_.libraryBase);
     return true;
 }
-
 void AuthorToday::applyDownloadMarks(std::vector<Work> &works) const {
     std::string marks;
     if (!util::readFile(cfg_.downloadedPath(), marks)) return;

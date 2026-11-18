@@ -125,6 +125,14 @@ int main(int argc, char **argv) {
         if (finished[i].title.empty()) shelfStatesOk = false;
     }
     check(shelfStatesOk, "finished shelf: titles and states parsed");
+    // "All works" shelf: 30 works per page, so paging must be used.
+    std::vector<Work> allWorks;
+    std::string allErr;
+    check(ata2.fetchLibrary(allWorks, allErr, true, "all"), "all-works shelf fetched", allErr);
+    check(!allWorks.empty(), "all-works shelf has works", std::to_string(allWorks.size()));
+    check(allWorks.size() > 30, "all-works shelf loads more than one page",
+          std::to_string(allWorks.size()));
+
     std::vector<Work> back;
     std::string backErr;
     check(ata2.fetchLibrary(back, backErr, true, "reading"), "reading shelf fetched again",

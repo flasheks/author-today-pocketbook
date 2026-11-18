@@ -69,6 +69,7 @@ void Config::load() {
         else if (key == "insecureTls") insecureTls = (value == "1" || value == "true");
         else if (key == "libraryState" && !value.empty()) libraryState = value;
         else if (key == "libraryBase") libraryBase = value;
+        else if (key == "readerFontFace") readerFontFace = value;
         else if (key == "readerFontSize") readerFontSize = atoi(value.c_str());
         else if (key == "readerLineSpacing") readerLineSpacing = atoi(value.c_str());
     }
@@ -85,6 +86,7 @@ void Config::save() const {
     data += "insecureTls=" + std::string(insecureTls ? "1" : "0") + "\n";
     data += "libraryState=" + libraryState + "\n";
     data += "libraryBase=" + libraryBase + "\n";
+    data += "readerFontFace=" + readerFontFace + "\n";
     data += "readerFontSize=" + std::to_string(readerFontSize) + "\n";
     data += "readerLineSpacing=" + std::to_string(readerLineSpacing) + "\n";
     util::writeFile(file("config.ini"), data);

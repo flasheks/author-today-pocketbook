@@ -610,6 +610,16 @@ int PanelHeight() { return 0; }
 int PanelHeightFBOffset() { return 0; }
 
 
+void OpenFontSelector(const char *title, const char *font, int with_size,
+                      iv_fontselecthandler hproc) {
+    fprintf(stderr, "[stub] OpenFontSelector(%s, %s, %d)\n", title ? title : "",
+            font ? font : "", with_size);
+    if (hproc) {
+        char fake[] = "NotoSerif";
+        hproc(fake, fake, fake, fake);
+    }
+}
+
 void OpenControlPanel(control_panel *ctx) {
     (void)ctx;
     fprintf(stderr, "[stub] OpenControlPanel (system shade)\n");

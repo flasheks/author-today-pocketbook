@@ -24,14 +24,12 @@ rc=$?
 [ "$rc" -eq 0 ] && echo "PASS stub run exit code" || { echo "FAIL stub run exit code ($rc)"; failures=$((failures+1)); }
 check "$LOG1" "OpenScreen 1264x1680" "InkView started with Era geometry"
 check "$LOG1" "Моя библиотека" "home buttons drawn"
-check "$LOG1" "Список пуст. Нажмите «Обновить с сайта»" "empty cache hints to update"
-check "$LOG2" "Список из кэша: 12 книг" "cache line pluralises and hints to update"
 check "$LOG1" "Вход в author.today" "library without session opens login"
 check "$LOG1" "message(3,4000) Вход" "empty login shows a warning"
 check "$LOG1" "46 pt" "reader font stepper works"
 check "$LOG1" "Межстрочный интервал" "line spacing control is drawn"
 check "$LOG1" "Непроверенный сертификат: включён" "TLS toggle works"
-check "$LOG1" "Диагностика" "diagnostics screen drawn"
+check "$LOG1" "Шрифт: NotoSerif" "system font selector applies a family"
 shots=$(ls -1 "$HOME/at-shots"/*.png 2>/dev/null | wc -l)
 [ "$shots" -ge 9 ] && echo "PASS screenshots ($shots)" || { echo "FAIL screenshots ($shots < 9)"; failures=$((failures+1)); }
 
@@ -73,7 +71,7 @@ bash "$ROOT/scripts/run_stub.sh" "$ROOT/tests/stub/scenario-landscape.txt" > "$L
 rc=$?
 [ "$rc" -eq 0 ] && echo "PASS stub run exit code" || { echo "FAIL stub run exit code ($rc)"; failures=$((failures+1)); }
 check "$LOG4" "resized to 1680x1264" "InkView reported a rotation"
-check "$LOG4" "Диагностика" "screens still render after rotation"
+check "$LOG4" "Моя библиотека" "screens still render after rotation"
 shots=$(ls -1 "$HOME/at-shots"/*.png 2>/dev/null | wc -l)
 [ "$shots" -ge 4 ] && echo "PASS landscape screenshots ($shots)" || { echo "FAIL landscape screenshots ($shots < 4)"; failures=$((failures+1)); }
 

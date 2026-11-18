@@ -5,11 +5,10 @@ shot 01-portrait-home
 size 1680 1264
 shot 02-landscape-home
 
-# "Настройки" (compact block: 577..672)
-touch 600 620
+# "Настройки" in the compact block
+touch 600 585
 shot 03-landscape-settings
 
-# "Назад" (footer) then "Диагностика" (686..781)
+# "Назад" back to the home screen
 touch 1100 1180
-touch 600 730
-shot 04-landscape-diagnostics
+shot 04-landscape-home-again

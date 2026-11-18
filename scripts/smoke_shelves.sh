@@ -41,6 +41,7 @@ rc=$?
 LOG="$WORK/home/system/author.today/debug.log"
 check "$LOG" "library\[reading\]: ok, 2 works" "reading shelf loaded"
 check "$LOG" "library\[finished\]: ok, 1 works" "finished shelf loaded"
+check "$WORK/server.log" "/u/ivan/library/all" "the site was asked for all works"
 check "$WORK/server.log" "/u/ivan/library/finished" "the site was asked for the finished shelf"
 check "$WORK/app.log" "Прочитанная книга" "the finished work is on screen"
 [ "$(ls -1 "$WORK"/shots/*.png 2>/dev/null | wc -l)" -ge 4 ] && echo "PASS screenshots" \

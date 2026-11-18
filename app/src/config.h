@@ -8,6 +8,7 @@ struct Config {
     std::string books;   // where downloaded books are stored
     std::string login;   // remembered e-mail/login (password is never stored)
     std::string format;  // fb2 | epub
+    std::string readerFontFace;  // font family for the reader text ("" = default)
     int readerFontSize = 44;     // pt, reader body text
     int readerLineSpacing = 120; // percent of the font size (120 = 1.2 em)
     std::string lastSync;

@@ -69,7 +69,7 @@ LIBRARY_TAIL = """</div>
 def library_page(state="reading"):
     cards = []
     for work_id, title, author, _state in WORKS:
-        if STATES.get(str(work_id), "reading") != state:
+        if state != "all" and STATES.get(str(work_id), "reading") != state:
             continue
         cards.append(
             '<div class="workcard no-status" data-work-id="%d" '
@@ -191,7 +191,11 @@ class Handler(BaseHTTPRequestHandler):
                 state = path.rsplit("/", 1)[-1]
                 if state == "library":
                     state = "reading"
-                self._send(200, library_page(state))
+                page = (query.get("page") or ["1"])[0]
+                if page not in ("", "1"):
+                    self._send(200, library_page("none"))  # no more pages in the stub
+                else:
+                    self._send(200, library_page(state))
         elif path == "/work/download":
             if not self._authorised():
                 # The real site answers with a page instead of a file for anonymous users.

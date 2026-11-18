@@ -28,7 +28,6 @@ enum Screen {
     SC_LOGIN,
     SC_LIBRARY,
     SC_SETTINGS,
-    SC_DIAG,
     SC_READER,
     SC_CHAPTERS,
     SC_READER_MENU,
@@ -51,14 +50,13 @@ enum Action {
     A_PAGE_PREV,
     A_PAGE_NEXT,
     A_ADD_BY_ID,
+    A_SHELF_ALL,
     A_SHELF_READING,
     A_SHELF_FINISHED,
     A_SHELF_SAVED,
     A_SHELF_DISLIKED,
     A_TOGGLE_FORMAT,
     A_TOGGLE_TLS,
-    A_TO_DIAG,
-    A_NET_CHECK,
     A_LOGOUT,
     A_READ_PREV,
     A_READ_NEXT,
@@ -73,6 +71,7 @@ enum Action {
     A_MENU_EXIT_APP,
     A_MENU_BACK,
     A_MENU_SETTINGS,
+    A_FONT_PICK,
     A_FONT_MINUS,
     A_FONT_PLUS,
     A_LINE_MINUS,
@@ -136,6 +135,7 @@ const int BAR_H = 64;
 void refresh();
 void syncLibrary();
 void captureScreen(const char *tag);
+void applyReaderStyleChange();
 void updateLocalWorkState(const std::string &workId, const std::string &state);
 void onIdTyped(char *value);
 void openReader(const Work &work);
@@ -168,9 +168,24 @@ ifont *openReaderFont() {
     int spacing = g.cfg.readerLineSpacing;
     if (spacing < 100 || spacing > 200) spacing = 120;
     const int lineHeight = (size * spacing + 50) / 100;  // spacing is a percentage
-    ifont *font = OpenFontEx(DEFAULTFONT, size, lineHeight, 1);
+    const char *face = g.cfg.readerFontFace.empty() ? DEFAULTFONT : g.cfg.readerFontFace.c_str();
+    ifont *font = OpenFontEx(face, size, lineHeight, 1);
+    if (!font && face != DEFAULTFONT) font = OpenFontEx(DEFAULTFONT, size, lineHeight, 1);
+    if (!font) font = OpenFont(face, size, 1);
     if (!font) font = OpenFont(DEFAULTFONT, size, 1);
     return font;
+}
+
+// The system font dialog chosen in Settings: remember the family and reflow.
+void onReaderFontSelected(char *fontr, char *fontb, char *fonti, char *fontbi) {
+    (void)fontb;
+    (void)fonti;
+    (void)fontbi;
+    if (!fontr || !*fontr) return;
+    g.cfg.readerFontFace = fontr;
+    g.cfg.save();
+    appLog("reader font: " + std::string(fontr));
+    applyReaderStyleChange();
 }
 
 // ---------------------------------------------------------------- primitives
@@ -202,7 +217,12 @@ void text(int x, int y, int w, int h, const std::string &s, ifont *font, int col
 void button(int x, int y, int w, int h, const std::string &label, int action, bool filled) {
     DrawRect(x, y, w, h, BLACK);
     if (filled) FillArea(x + 3, y + 3, w - 6, h - 6, BLACK);
-    text(x + 12, y, w - 24, h, label, g.fontText, filled ? WHITE : BLACK,
+    ifont *font = g.fontText;
+    if (font) {
+        SetFont(font, BLACK);
+        if (StringWidth(label.c_str()) > w - 24) font = g.fontSmall;
+    }
+    text(x + 12, y, w - 24, h, label, font, filled ? WHITE : BLACK,
          ALIGN_CENTER | VALIGN_MIDDLE);
     addHit(x, y, w, h, action);
 }
@@ -365,6 +385,7 @@ void downloadWork(size_t index) {
 }
 
 std::string shelfLabel(const std::string &state) {
+    if (state == "all") return "Все книги";
     if (state == "finished") return "Прочитано";
     if (state == "saved") return "Отложено";
     if (state == "disliked") return "Не интересно";
@@ -959,8 +980,7 @@ void drawHome() {
     bool compact = g.height < 1400;
 
     int y = compact ? 200 : 230;
-    text(MARGIN, y, g.width - 2 * MARGIN, 110, g.status, g.fontSmall, DGRAY,
-         ALIGN_LEFT | VALIGN_TOP);
+
 
     // The Era can be rotated; keep the button block inside the screen either way.
     y = compact ? 320 : 380;
@@ -971,11 +991,7 @@ void drawHome() {
     y += bh + gap;
     button(MARGIN, y, bw, bh, "Войти / сменить аккаунт", A_TO_LOGIN, false);
     y += bh + gap;
-    button(MARGIN, y, bw, bh, "Обновить с сайта", A_SYNC, false);
-    y += bh + gap;
     button(MARGIN, y, bw, bh, "Настройки", A_TO_SETTINGS, false);
-    y += bh + gap;
-    button(MARGIN, y, bw, bh, "Диагностика", A_TO_DIAG, false);
     y += bh + gap;
     button(MARGIN, y, bw, bh, "Выход", A_QUIT, false);
 
@@ -1042,6 +1058,7 @@ void drawLibrary() {
         int action;
     };
     const ShelfButton shelves[] = {
+        {"all", "Все", A_SHELF_ALL},
         {"reading", "Читаю", A_SHELF_READING},
         {"finished", "Прочитано", A_SHELF_FINISHED},
         {"saved", "Отложено", A_SHELF_SAVED},
@@ -1316,6 +1333,14 @@ void drawSettings() {
     button(g.width - MARGIN - stepperW, y, stepperW, 100, "+", A_LINE_PLUS, false);
     y += 130;
 
+    text(MARGIN, y, g.width - 2 * MARGIN, 60, "Шрифт", g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    y += 60;
+    std::string face = g.cfg.readerFontFace.empty() ? std::string("по умолчанию")
+                                                    : g.cfg.readerFontFace;
+    button(MARGIN, y, g.width - 2 * MARGIN, 100, "Шрифт: " + face, A_FONT_PICK, false);
+    y += 130;
+
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Формат скачивания", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
     y += 60;
@@ -1341,45 +1366,11 @@ void drawSettings() {
     button(MARGIN, y, g.width - 2 * MARGIN, 100, "Выйти из аккаунта (сбросить cookies)", A_LOGOUT,
            false);
     y += 120;
-    text(MARGIN, y, g.width - 2 * MARGIN, 160,
+    text(MARGIN, y, g.width - 2 * MARGIN, 140,
          "Скачиваются только книги, доступные вашему аккаунту. Пароль не хранится: остаются "
          "только cookies сессии.",
          g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_TOP);
     footerBack();
-}
-
-void drawDiag() {
-    header("Диагностика", std::string("v") + kVersion);
-    int y = 176;
-    int lh = 62;
-    auto row = [&](const std::string &label, const std::string &value) {
-        text(MARGIN, y, g.width - 2 * MARGIN, lh, label, g.fontSmall, DGRAY,
-             ALIGN_LEFT | VALIGN_MIDDLE);
-        text(MARGIN, y, g.width - 2 * MARGIN, lh, value, g.fontText, BLACK,
-             ALIGN_RIGHT | VALIGN_MIDDLE);
-        y += lh;
-    };
-    row("Экран", std::to_string(g.width) + " x " + std::to_string(g.height));
-    row("Шрифты", (g.fontText && g.fontTitle) ? "загружены" : "не загрузились");
-    row("Cookies сессии", g.ata.hasCookies() ? "есть" : "нет");
-    row("TLS", g.cfg.insecureTls ? "без проверки" : "проверяется");
-    row("Книг в списке", std::to_string((int)g.works.size()));
-    y += 16;
-
-    text(MARGIN, y, g.width - 2 * MARGIN, 60,
-         "Сеть: " + (g.diagNet.empty() ? std::string("не проверялась") : g.diagNet), g.fontText,
-         BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
-    y += 80;
-    text(MARGIN, y, g.width - 2 * MARGIN, 80, "Лог: " + g.cfg.debugLogPath(), g.fontSmall, DGRAY,
-         ALIGN_LEFT | VALIGN_TOP);
-    y += 90;
-    text(MARGIN, y, g.width - 2 * MARGIN, 60, "Книги: " + g.cfg.books, g.fontSmall, DGRAY,
-         ALIGN_LEFT | VALIGN_TOP);
-
-    int fy = footerTop();
-    int bw = (g.width - 2 * MARGIN - 20) / 2;
-    button(MARGIN, fy, bw, 100, "Проверить сеть", A_NET_CHECK, true);
-    button(MARGIN + bw + 20, fy, bw, 100, "Назад", A_BACK, false);
 }
 
 // Debug aid: when a "capture" file exists in the state dir, each screen render is
@@ -1409,7 +1400,6 @@ void refresh() {
         case SC_LOGIN: drawLogin(); break;
         case SC_LIBRARY: drawLibrary(); break;
         case SC_SETTINGS: drawSettings(); break;
-        case SC_DIAG: drawDiag(); break;
         case SC_READER: drawReader(); break;
         case SC_CHAPTERS: drawChapterList(); break;
         case SC_READER_MENU: drawReaderMenu(); break;
@@ -1441,12 +1431,11 @@ void goLibrary() {
         refresh();
         return;
     }
-    if (g.works.empty()) {
-        syncLibrary();
-        return;
-    }
+    // The library refreshes itself: the cached list is shown at once and then the site
+    // is asked for the current one (there is no separate "refresh" button on home).
     g.screen = SC_LIBRARY;
     refresh();
+    syncLibrary();
 }
 
 // The system control panel ("the shade") is opened by the firmware. Its symbol is
@@ -1539,6 +1528,11 @@ void onTouch(int x, int y) {
             g.screen = SC_SETTINGS;
             refresh();
             break;
+        case A_FONT_PICK:
+            OpenFontSelector("Шрифт чтения",
+                             g.cfg.readerFontFace.empty() ? nullptr : g.cfg.readerFontFace.c_str(),
+                             0, onReaderFontSelected);
+            break;
         case A_FONT_MINUS: adjustReaderFont(-2); break;
         case A_FONT_PLUS: adjustReaderFont(2); break;
         case A_LINE_MINUS: adjustReaderSpacing(-5); break;
@@ -1579,6 +1573,7 @@ void onTouch(int x, int y) {
         }
         case A_TO_LIBRARY: goLibrary(); break;
         case A_SYNC: syncLibrary(); break;
+        case A_SHELF_ALL: switchShelf("all"); break;
         case A_SHELF_READING: switchShelf("reading"); break;
         case A_SHELF_FINISHED: switchShelf("finished"); break;
         case A_SHELF_SAVED: switchShelf("saved"); break;
@@ -1588,21 +1583,8 @@ void onTouch(int x, int y) {
             g.screen = SC_SETTINGS;
             refresh();
             break;
-        case A_TO_DIAG:
-            g.screen = SC_DIAG;
-            refresh();
-            break;
-        case A_NET_CHECK:
-            if (!ensureNetwork(true)) {
-                g.diagNet = "Wi-Fi не подключён";
-                refresh();
-                break;
-            }
-            showBusy("Сеть", "Проверяем author.today…");
-            g.diagNet = g.ata.netCheck();
-            appLog("netcheck: " + g.diagNet);
-            refresh();
-            break;
+
+
         case A_QUIT: CloseApp(); break;
         case A_BACK:
             if (g.settingsFromReader && !g.rText.empty()) {
