@@ -212,9 +212,9 @@ wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/smoke_ui.sh          # прове
 | --- | --- | --- | --- |
 | ![](docs/shots/home.jpg) | ![](docs/shots/library.jpg) | ![](docs/shots/login.jpg) | ![](docs/shots/reader.jpg) |
 
-| Читалка (онлайн, 9 зон) | Меню чтения | Статус книги | Оглавление |
+| Читалка (с ридера) | Меню чтения | Библиотека | Главный экран |
 | --- | --- | --- | --- |
-| ![](docs/shots/reader.jpg) | ![](docs/shots/reader-menu.jpg) | ![](docs/shots/reader-status.jpg) | ![](docs/shots/chapters.jpg) |
+| ![](docs/shots/reader.jpg) | ![](docs/shots/reader-menu.jpg) | ![](docs/shots/library.jpg) | ![](docs/shots/home.jpg) |
 
 Текст на скриншотах транслитерирован — это особенность шрифта заглушки, на ридере
 рисуется штатными шрифтами PocketBook.
