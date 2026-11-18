@@ -42,6 +42,8 @@ rc=$?
 check "$LOG2" "Моя библиотека" "library header drawn"
 check "$LOG2" "1/2" "pagination shows page 1 of 2"
 check "$LOG2" "скачано" "downloaded work is marked in the list"
+check "$LOG2" "Следующая" "paging buttons are drawn without arrow glyphs"
+if grep -aq "◀\|▶\|✓" "$LOG2"; then echo "FAIL unsupported glyphs reached the screen"; failures=$((failures+1)); else echo "PASS no unsupported glyphs in buttons"; fi
 check "$LOG2" "OpenBook(" "tapping a downloaded work opens the reader"
 if grep -aq "download start" "$LOG2"; then
     echo "FAIL downloaded work must not be re-downloaded"

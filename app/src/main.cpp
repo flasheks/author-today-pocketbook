@@ -78,6 +78,7 @@ enum Action {
     A_LINE_PLUS,
     A_SYSTEM_PANEL,
     A_BAR,
+    A_PAGE_NUM_BASE = 300,  // + page index: clickable page numbers of the list
     A_STATUS_BASE = 400,   // + 0..3: reading / finished / saved / disliked
     A_WORK_BASE = 1000,
     A_TOC_BASE = 2000
@@ -1118,10 +1119,27 @@ void drawLibrary() {
     button(MARGIN, fy, bw, 100, "Обновить", A_SYNC, true);
     button(MARGIN + bw + 20, fy, bw, 100, "Назад", A_BACK, false);
 
+    // Row above the footer: "Предыдущая" | page numbers | "Следующая".
     int navY = fy - 130;
-    int navW = (g.width - 2 * MARGIN - 20) / 2;
-    button(MARGIN, navY, navW, 90, "◀ Предыдущая", A_PAGE_PREV, false);
-    button(MARGIN + navW + 20, navY, navW, 90, "Следующая ▶", A_PAGE_NEXT, false);
+    int stepW = 220;
+    button(MARGIN, navY, stepW, 90, "Предыдущая", A_PAGE_PREV, false);
+    button(g.width - MARGIN - stepW, navY, stepW, 90, "Следующая", A_PAGE_NEXT, false);
+
+    int numbersX = MARGIN + stepW + 20;
+    int numbersW = g.width - 2 * MARGIN - 2 * stepW - 40;
+    if (pages > 0) {
+        int visible = pages < 5 ? pages : 5;
+        int first = g.page - visible / 2;
+        if (first < 0) first = 0;
+        if (first > pages - visible) first = pages - visible;
+        int numberW = (numbersW - (visible - 1) * 8) / visible;
+        for (int i = 0; i < visible; i++) {
+            int number = first + i;  // zero-based
+            std::string label = std::to_string(number + 1);
+            button(numbersX + i * (numberW + 8), navY, numberW, 90, label,
+                   A_PAGE_NUM_BASE + number, number == g.page, g.fontSmall);
+        }
+    }
 }
 
 void drawChapterList() {
@@ -1152,8 +1170,8 @@ void drawChapterList() {
     int fy = footerTop();
     int navY = fy - 130;
     int navW = (g.width - 2 * MARGIN - 20) / 2;
-    button(MARGIN, navY, navW, 90, "◀ Назад", A_TOC_BACK, false);
-    button(MARGIN + navW + 20, navY, navW, 90, "Далее ▶", A_PAGE_NEXT, false);
+    button(MARGIN, navY, navW, 90, "Назад", A_TOC_BACK, false);
+    button(MARGIN + navW + 20, navY, navW, 90, "Далее", A_PAGE_NEXT, false);
     button(MARGIN, fy, g.width - 2 * MARGIN, 100, "К тексту", A_TOC_BACK, true);
 }
 
@@ -1357,8 +1375,8 @@ void drawSettings() {
          ALIGN_LEFT | VALIGN_MIDDLE);
     y += 60;
     bool fb2 = g.cfg.format == "fb2";
-    button(MARGIN, y, 300, 100, fb2 ? "FB2  ✓" : "FB2", A_TOGGLE_FORMAT, fb2);
-    button(MARGIN + 320, y, 300, 100, fb2 ? "EPUB" : "EPUB  ✓", A_TOGGLE_FORMAT, !fb2);
+    button(MARGIN, y, 300, 100, "FB2", A_TOGGLE_FORMAT, fb2);
+    button(MARGIN + 320, y, 300, 100, "EPUB", A_TOGGLE_FORMAT, !fb2);
     y += 130;
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "TLS (нужно, если нет Wi-Fi с проверкой)", g.fontSmall,
@@ -1497,6 +1515,12 @@ void onTouch(int x, int y) {
         } else {
             downloadWork(index);
         }
+        return;
+    }
+
+    if (action >= A_PAGE_NUM_BASE && action < A_PAGE_NUM_BASE + 100) {
+        g.page = action - A_PAGE_NUM_BASE;
+        refresh();
         return;
     }
 
