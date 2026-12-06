@@ -491,6 +491,23 @@ void AuthorToday::parseLibraryHtml(const std::string &html, std::vector<Work> &w
             }
         }
         if (w.state.empty()) w.state = "reading";
+
+        // Cover: <img src="https://cm.author.today/….jpg?…" class="cover-image …">
+        size_t coverClass = html.find("cover-image", windowStart);
+        if (coverClass != std::string::npos && coverClass < windowEnd) {
+            size_t imgTag = html.rfind("<img", coverClass);
+            if (imgTag != std::string::npos && imgTag >= windowStart) {
+                size_t src = html.find("src=\"", imgTag);
+                if (src != std::string::npos && src < coverClass) {
+                    size_t valueStart = src + 5;
+                    size_t valueEnd = html.find('"', valueStart);
+                    if (valueEnd != std::string::npos && valueEnd < windowEnd) {
+                        w.coverUrl = util::htmlUnescape(
+                            html.substr(valueStart, valueEnd - valueStart));
+                    }
+                }
+            }
+        }
         works.push_back(w);
     }
 }
@@ -660,7 +677,7 @@ void AuthorToday::saveLibrary(const std::vector<Work> &works, const std::string 
     std::string data;
     for (size_t i = 0; i < works.size(); i++) {
         data += works[i].id + "\t" + works[i].title + "\t" + works[i].author + "\t" +
-                works[i].state + "\n";
+                works[i].state + "\t" + works[i].coverUrl + "\n";
     }
     util::writeFile(cfg_.libraryCachePath(state), data);
 }
@@ -686,7 +703,13 @@ void AuthorToday::loadCachedLibrary(std::vector<Work> &works, const std::string 
                 w.author = lines[i].substr(t2 + 1);
             } else {
                 w.author = lines[i].substr(t2 + 1, t3 - t2 - 1);
-                w.state = lines[i].substr(t3 + 1);
+                size_t t4 = lines[i].find('\t', t3 + 1);
+                if (t4 == std::string::npos) {
+                    w.state = lines[i].substr(t3 + 1);
+                } else {
+                    w.state = lines[i].substr(t3 + 1, t4 - t3 - 1);
+                    w.coverUrl = lines[i].substr(t4 + 1);
+                }
             }
         }
         if (w.state.empty()) w.state = state.empty() ? "reading" : state;
@@ -1006,6 +1029,42 @@ bool AuthorToday::fetchReaderChapter(const ReaderBook &book, const std::string &
     util::makeDirs(cfg_.chaptersDir());
     util::writeFile(cachePath, text);
     log("chapter " + chapterId + ": " + std::to_string(text.size()) + " bytes, cached");
+    return true;
+}
+
+bool AuthorToday::fetchCover(const Work &work, std::string &err) {
+    if (work.id.empty() || work.coverUrl.empty()) {
+        err = "нет ссылки на обложку";
+        return false;
+    }
+    const std::string path = cfg_.coverPath(work.id);
+    if (util::fileExists(path)) return true;
+
+    // The site gives absolute URLs; relative ones (tests, alternative layouts) are
+    // resolved against the base.
+    std::string url = work.coverUrl;
+    if (!url.empty() && url[0] == '/') url = std::string(kBase) + url;
+    HttpResult image = http_.get(url, 30);
+    if (!image.ok()) {
+        err = image.error.empty() ? ("HTTP " + std::to_string(image.status)) : image.error;
+        log("cover " + work.id + ": " + err);
+        return false;
+    }
+    const unsigned char *raw = (const unsigned char *)image.body.data();
+    bool jpeg = image.body.size() > 3 && raw[0] == 0xFF && raw[1] == 0xD8;
+    bool png = image.body.size() > 8 && raw[0] == 0x89 && raw[1] == 'P' && raw[2] == 'N';
+    if (!jpeg && !png) {
+        err = "ответ не картинка";
+        log("cover " + work.id + ": " + err);
+        return false;
+    }
+    util::makeDirs(cfg_.coversDir());
+    if (!util::writeFile(path, image.body)) {
+        err = "не удалось записать файл";
+        log("cover " + work.id + ": " + err);
+        return false;
+    }
+    log("cover " + work.id + ": " + std::to_string((int)image.body.size()) + " bytes");
     return true;
 }
 

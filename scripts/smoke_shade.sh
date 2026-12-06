@@ -50,7 +50,7 @@ else
     echo "FAIL clock is not in the status strip"; failures=$((failures+1))
 fi
 # ... while normal taps below it still work (the library screen opened).
-check "$LOG" "touch 600,400" "normal taps still work"
+check "$LOG" "touch 600,855" "normal taps still work"
 
 echo
 if [ "$failures" -eq 0 ]; then echo "SHADE SMOKE OK"; exit 0; fi

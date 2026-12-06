@@ -4,7 +4,7 @@
 shot 01-home
 
 # "Войти / сменить аккаунт"
-touch 600 600
+touch 600 1010
 # e-mail and password from AT_KEYBOARD_TEXTS
 touch 600 245
 touch 600 385
@@ -17,7 +17,7 @@ shot 03-library
 # second row = work 2002: download answers 200 with an empty body, the app asks
 # the work page, sees allowDownloads=false and offers the built-in reader.
 # The reader starts where the site says (chapterProgress 42.5% -> page 2).
-touch 600 505
+touch 1120 558
 shot 04-reader
 
 # right column of the 3x3 grid: next page
@@ -31,7 +31,7 @@ touch 632 920
 shot 07-library-back
 
 # open the same work again: download is refused, the reader must restore the place
-touch 600 505
+touch 1120 558
 shot 08-reader-restored
 
 # centre column -> menu -> "Оглавление" (2nd item)

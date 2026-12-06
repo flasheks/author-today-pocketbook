@@ -13,6 +13,7 @@ struct Work {
     std::string title;
     std::string author;
     std::string state;       // library shelf: reading / saved / finished / disliked / none
+    std::string coverUrl;    // absolute cover image URL from the library card
     std::string localPath;   // non-empty when the book is already on the device
     bool downloaded() const { return !localPath.empty(); }
 };
@@ -77,6 +78,8 @@ public:
                             std::string &text, std::string &err);
     // True when the chapter is already on disk, so opening it needs no network.
     bool hasCachedChapter(const ReaderBook &book, const std::string &chapterId) const;
+    // Downloads a book cover (JPEG/PNG) into the cache; true if it is on disk now.
+    bool fetchCover(const Work &work, std::string &err);
     // Reports the position to the site's stats service (POST /st/v1/reader/update-progress)
     // so the browser continues from the same place. Best effort, no UI.
     bool reportReadingProgress(const ReaderBook &book, const std::string &chapterId,

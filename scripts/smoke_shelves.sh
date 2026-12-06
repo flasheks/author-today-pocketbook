@@ -43,6 +43,10 @@ check "$LOG" "library\[reading\]: ok, 2 works" "reading shelf loaded"
 check "$LOG" "library\[finished\]: ok, 1 works" "finished shelf loaded"
 check "$WORK/server.log" "/u/ivan/library/all" "the site was asked for all works"
 check "$WORK/server.log" "/u/ivan/library/finished" "the site was asked for the finished shelf"
+check "$WORK/server.log" "GET /cover/" "book covers were requested"
+COVERS=$(ls -1 "$WORK/home/system/author.today/covers" 2>/dev/null | wc -l)
+[ "${COVERS:-0}" -ge 1 ] && echo "PASS covers cached ($COVERS files)" \
+    || { echo "FAIL no cover files in the cache"; failures=$((failures+1)); }
 check "$WORK/app.log" "Прочитанная книга" "the finished work is on screen"
 [ "$(ls -1 "$WORK"/shots/*.png 2>/dev/null | wc -l)" -ge 4 ] && echo "PASS screenshots" \
     || { echo "FAIL screenshots"; failures=$((failures+1)); }

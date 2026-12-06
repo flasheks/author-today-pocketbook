@@ -37,3 +37,12 @@ if [ -n "$CA_SRC" ]; then
 else
     echo "warning: no CA bundle found on this machine" >&2
 fi
+
+# The home screen logo (the site's own mark) goes next to the libraries.
+LOGO="$ROOT/assets/author.today-logo.png"
+if [ -f "$LOGO" ]; then
+    cp -f "$LOGO" "$DEST/logo.png"
+    echo "  logo.png  ($(stat -c%s "$DEST/logo.png") bytes)"
+else
+    echo "warning: assets/author.today-logo.png missing" >&2
+fi

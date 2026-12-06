@@ -5,7 +5,7 @@
 
 shot 01-home
 
-touch 600 400
+touch 600 855
 shot 02-login
 
 # "Войти" with no login typed: expect a warning message, no network
@@ -17,7 +17,7 @@ touch 1100 1600
 shot 04-home
 
 # settings
-touch 600 750
+touch 600 1165
 shot 05-settings
 
 # reader font size: the "+" stepper of the first row

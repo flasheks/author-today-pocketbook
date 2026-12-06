@@ -2,7 +2,7 @@
 # In the qemu sandbox there is no working DNS, so this exercises the failure path.
 
 shot 01-home
-touch 600 400
+touch 600 855
 shot 02-library
-touch 600 505
+touch 1120 650
 shot 03-after-download-attempt

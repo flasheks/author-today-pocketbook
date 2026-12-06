@@ -1,11 +1,11 @@
 # Reader menu -> "Статус книги" -> "Отложено": the site must receive the change.
 shot 01-home
-touch 600 600
+touch 600 1010
 touch 600 245
 touch 600 385
 touch 400 1600
 shot 02-library
-touch 600 505
+touch 1120 558
 shot 03-reader
 
 # centre column opens the menu, 3rd item is "Статус книги"

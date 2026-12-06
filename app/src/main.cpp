@@ -11,6 +11,7 @@
 #include <dlfcn.h>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <ctime>
 #include <string>
 #include <vector>
@@ -80,7 +81,8 @@ enum Action {
     A_PAGE_NUM_BASE = 300,  // + page index: clickable page numbers of the list
     A_STATUS_BASE = 400,   // + 0..3: reading / finished / saved / disliked
     A_WORK_BASE = 1000,
-    A_TOC_BASE = 2000
+    A_TOC_BASE = 2000,
+    A_DOWNLOAD_BASE = 3000
 };
 
 struct Hit {
@@ -98,6 +100,8 @@ struct AppState {
     std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
     bool settingsFromReader = false;  // "Назад" in Settings returns to the book
     bool debug = false;               // verbose log + screen capture (a "debug" file)
+    ibitmap *logo = nullptr;          // author.today mark for the home screen
+    std::map<std::string, ibitmap *> covers;  // decoded book covers by work id
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -126,7 +130,7 @@ struct AppState {
 
 AppState g;
 char g_editBuffer[256];
-const char *kVersion = "1.0";
+const char *kVersion = "1.1";
 
 const int MARGIN = 40;
 // A system-style strip on every screen: clock on the left, the shade arrow on the
@@ -136,6 +140,7 @@ const int BAR_H = 64;
 void refresh();
 void syncLibrary();
 void captureScreen(const char *tag);
+void ensureCoversForPage();
 void applyReaderStyleChange();
 void updateLocalWorkState(const std::string &workId, const std::string &state);
 void onIdTyped(char *value);
@@ -443,6 +448,7 @@ void syncLibrary() {
         g.status = "Полка «" + shelfLabel(g.libraryState) + "»: " +
                    std::to_string((int)g.works.size()) + " " +
                    util::pluralBooks((int)g.works.size());
+        ensureCoversForPage();
         refresh();
         return;
     }
@@ -993,16 +999,30 @@ void onIdTyped(char *value) {
 // ---------------------------------------------------------------- screens
 
 void drawHome() {
-    header("Author.Today", "для PocketBook");
     bool compact = g.height < 1400;
-
-    int y = compact ? 200 : 230;
-
-
-    // The Era can be rotated; keep the button block inside the screen either way.
-    y = compact ? 320 : 380;
+    int logoH = compact ? 150 : 200;
+    int logoW = logoH;  // the mark is square
+    int wordH = compact ? 70 : 86;
+    int subH = 50;
     int bh = compact ? 95 : 130;
     int gap = compact ? 14 : 26;
+    int buttonsH = 4 * bh + 3 * gap;
+    int total = logoH + 12 + wordH + subH + 34 + buttonsH;
+    int y = BAR_H + (g.height - BAR_H - total) / 2;
+    if (y < BAR_H + 12) y = BAR_H + 12;
+
+    if (g.logo) {
+        StretchBitmap((g.width - logoW) / 2, y, logoW, logoH, g.logo, 0);
+    }
+    y += logoH + 12;
+    text(0, y, g.width, wordH, "author.today", g.fontBig, BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
+    y += wordH;
+    text(0, y, g.width, subH, "для PocketBook · версия " + std::string(kVersion), g.fontSmall,
+         DGRAY, ALIGN_CENTER | VALIGN_MIDDLE);
+    y += subH + 18;
+    DrawLine(MARGIN, y, g.width - MARGIN, y, BLACK);
+    y += 16 + gap;
+
     int bw = g.width - 2 * MARGIN;
     button(MARGIN, y, bw, bh, "Моя библиотека", A_TO_LIBRARY, true);
     y += bh + gap;
@@ -1011,12 +1031,7 @@ void drawHome() {
     button(MARGIN, y, bw, bh, "Настройки", A_TO_SETTINGS, false);
     y += bh + gap;
     button(MARGIN, y, bw, bh, "Выход", A_QUIT, false);
-
-    std::string hint = "версия " + std::string(kVersion) + " · формат " + g.cfg.format;
-    text(MARGIN, footerTop() + 20, g.width - 2 * MARGIN, 60, hint, g.fontSmall, LGRAY,
-         ALIGN_CENTER | VALIGN_MIDDLE);
 }
-
 void drawLogin() {
     header("Вход в author.today", "");
     int y = 176;
@@ -1056,16 +1071,102 @@ void drawLogin() {
     footerBack();
 }
 
+// The Era canvas is 4 bits per pixel; LoadBitmap alone does not decode JPG/PNG on
+// this firmware, so the specific loaders are tried and the result is converted to the
+// canvas depth. Debug logging tells which step worked on a given device.
+ibitmap *loadImageScaled(const std::string &path, int w, int h) {
+    ImageSignatureType type = GetImageType(path.c_str());
+    icanvas *canvas = GetCanvas();
+    const int canvasDepth = canvas ? canvas->depth : 8;
+    ibitmap *image = nullptr;
+    std::string how = "none";
+
+    if (type == kImgTypePNG) {
+        image = LoadPNGStretch(path.c_str(), w, h, 1, 0);
+        how = "png-stretch";
+    }
+    if (!image) {
+        // Generic decoder: 8-bit grayscale for any format, then match the canvas depth.
+        ibitmap *grey = LoadImageToFormat(path.c_str(), kFmtGrayscale8);
+        if (grey) {
+            if (grey->depth > 4 && canvasDepth <= 4) {
+                ibitmap *converted = CopyBitmapDepth8To4(grey);
+                if (converted) grey = converted;
+            }
+            image = grey;
+            how = "toformat";
+        }
+    }
+    if (!image) {
+        image = LoadBitmap(path.c_str());
+        how = "bitmap";
+    }
+    if (!image) {
+        appDebug("image failed: " + path + " (type " + std::to_string((int)type) + ")");
+        return nullptr;
+    }
+    if (image->depth > 4 && canvasDepth <= 4) {
+        ibitmap *converted = CopyBitmapDepth8To4(image);
+        if (converted) image = converted;
+    }
+    appDebug("image ok: " + path + " via " + how + " " + std::to_string(image->width) + "x" +
+             std::to_string(image->height) + " depth " + std::to_string(image->depth));
+    return image;
+}
+// Cover of a work: decoded once and kept for the session (the SDK has no bitmap free).
+ibitmap *coverBitmap(const std::string &id) {
+    std::map<std::string, ibitmap *>::iterator it = g.covers.find(id);
+    if (it != g.covers.end()) return it->second;
+    const std::string path = g.cfg.coverPath(id);
+    if (!util::fileExists(path)) return nullptr;
+    ibitmap *image = loadImageScaled(path, 96, 128);
+    if (!image) return nullptr;
+    g.covers[id] = image;
+    return image;
+}
+
+int libraryListTop() { return 290; }
+int libraryRowHeight() { return 210; }
+int libraryPerPage() {
+    int perPageWide = ui::rowsPerPage(footerTop() - libraryListTop(), libraryRowHeight());
+    bool needNav = ui::pageCount((int)g.works.size(), perPageWide) > 1;
+    return ui::rowsPerPage(footerTop() - (needNav ? 130 : 0) - libraryListTop(),
+                           libraryRowHeight());
+}
+
+// Downloads covers for the works of the page the user is looking at (max 5 per call).
+void ensureCoversForPage() {
+    if (!g.ata.hasCookies()) return;
+    if (!ensureNetwork(false)) return;  // silent: cached lists work offline
+    int perPage = libraryPerPage();
+    if (perPage <= 0) return;
+    int first = ui::firstIndex(g.page, perPage);
+    int last = first + perPage;
+    if (last > (int)g.works.size()) last = (int)g.works.size();
+    int fetched = 0;
+    bool shownBusy = false;
+    for (int i = first; i < last && fetched < 5; i++) {
+        const Work &work = g.works[i];
+        if (work.id.empty() || work.coverUrl.empty()) continue;
+        if (util::fileExists(g.cfg.coverPath(work.id))) continue;
+        if (!shownBusy) {
+            showBusy("Обложки", "Загружаем обложки книг…");
+            shownBusy = true;
+        }
+        std::string err;
+        g.ata.fetchCover(work, err);
+        fetched++;
+    }
+}
+
 void drawLibrary() {
     int filterTop = 176;
     int filterH = 90;
     int listTop = filterTop + filterH + 16;
     // The paging row is needed only when the list does not fit on one page; without it
     // the list gets the space back.
-    int perPageWide = ui::rowsPerPage(footerTop() - listTop, 150);
-    bool needNav = ui::pageCount((int)g.works.size(), perPageWide) > 1;
-    int navHeight = needNav ? 130 : 0;
-    int perPage = ui::rowsPerPage(footerTop() - navHeight - listTop, 150);
+    int perPage = libraryPerPage();
+    bool needNav = ui::pageCount((int)g.works.size(), perPage) > 1;
     int pages = ui::pageCount((int)g.works.size(), perPage);
     g.page = ui::clampPage(g.page, pages);
 
@@ -1102,23 +1203,39 @@ void drawLibrary() {
              g.fontText, DGRAY, ALIGN_CENTER | VALIGN_TOP);
     }
 
+    // Row: cover | title + author | "Читать" / "Скачать" buttons.
     int y = listTop;
-    int rowH = 150;
+    int rowH = libraryRowHeight();
+    const int coverW = 96;
+    const int coverH = 128;
+    const int buttonW = 190;
+    const int buttonH = 80;
+    const int buttonX = g.width - MARGIN - buttonW;
     int first = ui::firstIndex(g.page, perPage);
     for (int i = 0; i < perPage; i++) {
         int index = first + i;
         if (index >= (int)g.works.size()) break;
         const Work &w = g.works[index];
-        if (w.downloaded()) FillArea(MARGIN, y + 6, g.width - 2 * MARGIN, rowH - 12, 0xEEEEEE);
-        text(MARGIN + 10, y + 8, g.width - 2 * MARGIN - 40, 70, w.title, g.fontText, BLACK,
-             ALIGN_LEFT | VALIGN_MIDDLE);
+        int coverX = MARGIN + 4;
+        int coverY = y + (rowH - coverH) / 2;
+        DrawRect(coverX, coverY, coverW, coverH, LGRAY);
+        ibitmap *cover = coverBitmap(w.id);
+        if (cover) {
+            StretchBitmap(coverX + 1, coverY + 1, coverW - 2, coverH - 2, cover, 0);
+        }
+        int textX = coverX + coverW + 16;
+        int textW = buttonX - 16 - textX;
+        text(textX, y + 12, textW, 70, w.title, g.fontText, BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
         std::string sub = w.author.empty() ? ("#" + w.id) : (w.author + "  ·  #" + w.id);
-        text(MARGIN + 10, y + 78, g.width - 2 * MARGIN - 40, 55, sub, g.fontSmall, DGRAY,
-             ALIGN_LEFT | VALIGN_MIDDLE);
-        text(MARGIN + 10, y + 78, g.width - 2 * MARGIN - 20, 55,
-             w.downloaded() ? "скачано" : "скачать", g.fontSmall,
-             w.downloaded() ? DGRAY : BLACK, ALIGN_RIGHT | VALIGN_MIDDLE);
-        addHit(MARGIN, y, g.width - 2 * MARGIN, rowH, A_WORK_BASE + index);
+        text(textX, y + 82, textW, 50, sub, g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
+        if (w.downloaded()) {
+            text(textX, y + 138, textW, 40, "есть в памяти ридера", g.fontSmall, DGRAY,
+                 ALIGN_LEFT | VALIGN_MIDDLE);
+        }
+        button(buttonX, y + 18, buttonW, buttonH, "Читать", A_WORK_BASE + index, true,
+               g.fontSmall);
+        button(buttonX, y + 110, buttonW, buttonH, w.downloaded() ? "Скачано" : "Скачать",
+               A_DOWNLOAD_BASE + index, false, g.fontSmall);
         DrawLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
         y += rowH;
     }
@@ -1503,6 +1620,17 @@ void onTouch(int x, int y) {
         if (action == A_NONE) return;
     }
 
+    if (action >= A_DOWNLOAD_BASE) {
+        size_t index = (size_t)(action - A_DOWNLOAD_BASE);
+        if (index >= g.works.size()) return;
+        if (g.works[index].downloaded()) {
+            Message(ICON_INFORMATION, "Библиотека", "Книга уже скачана — нажмите «Читать»", 4000);
+            return;
+        }
+        downloadWork(index);
+        return;
+    }
+
     if (action >= A_TOC_BASE) {
         size_t index = (size_t)(action - A_TOC_BASE);
         if (index >= g.rBook.chapters.size()) return;
@@ -1517,16 +1645,19 @@ void onTouch(int x, int y) {
         size_t index = (size_t)(action - A_WORK_BASE);
         if (index >= g.works.size()) return;
         if (g.works[index].downloaded()) {
+            // On disk: hand it to the stock PocketBook reader, as before.
             AddLastOpen(g.works[index].localPath.c_str());
             OpenBook(g.works[index].localPath.c_str(), "", 0);
         } else {
-            downloadWork(index);
+            // "Читать" for a book that is not downloaded: the built-in online reader.
+            openReader(g.works[index]);
         }
         return;
     }
 
     if (action >= A_PAGE_NUM_BASE && action < A_PAGE_NUM_BASE + 100) {
         g.page = action - A_PAGE_NUM_BASE;
+        ensureCoversForPage();
         refresh();
         return;
     }
@@ -1652,6 +1783,7 @@ void onTouch(int x, int y) {
                 if (g.tocPage > 0) g.tocPage--;
             } else if (g.page > 0) {
                 g.page--;
+                ensureCoversForPage();
             }
             refresh();
             break;
@@ -1660,6 +1792,7 @@ void onTouch(int x, int y) {
                 g.tocPage++;
             } else {
                 g.page++;
+                ensureCoversForPage();
             }
             refresh();
             break;
@@ -1709,6 +1842,14 @@ int handler(int type, int par1, int par2) {
             g.fontReader = openReaderFont();
             g.initialized = true;
             g.debug = getenv("AT_DEBUG") != nullptr || util::fileExists(g.cfg.home + "/debug");
+            {
+                std::string logoPath = g.cfg.home + "/logo.png";
+                if (!util::fileExists(logoPath)) {
+                    logoPath = "/mnt/ext1/system/lib/author.today/logo.png";
+                }
+                if (util::fileExists(logoPath)) g.logo = loadImageScaled(logoPath, 320, 320);
+                appDebug("logo: " + (g.logo ? logoPath : std::string("not found")));
+            }
             g.loginField = g.cfg.login;
             if (!g.cfg.libraryState.empty()) g.libraryState = g.cfg.libraryState;
             appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +

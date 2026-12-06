@@ -6,7 +6,7 @@ size 1680 1264
 shot 02-landscape-home
 
 # "Настройки" in the compact block
-touch 600 585
+touch 600 890
 shot 03-landscape-settings
 
 # "Назад" back to the home screen

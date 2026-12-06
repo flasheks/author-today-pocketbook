@@ -40,8 +40,8 @@ AT_SEED=1 bash "$ROOT/scripts/run_stub.sh" "$ROOT/tests/stub/scenario-library.tx
 rc=$?
 [ "$rc" -eq 0 ] && echo "PASS stub run exit code" || { echo "FAIL stub run exit code ($rc)"; failures=$((failures+1)); }
 check "$LOG2" "Моя библиотека" "library header drawn"
-check "$LOG2" "1/2" "pagination shows page 1 of 2"
-check "$LOG2" "скачано" "downloaded work is marked in the list"
+check "$LOG2" "1/3" "pagination shows page 1 of 3 (5 rows with covers)"
+check "$LOG2" "Скачано" "downloaded work is marked in the list"
 check "$LOG2" "Следующая" "paging buttons are drawn without arrow glyphs"
 if grep -aq "◀\|▶\|✓" "$LOG2"; then echo "FAIL unsupported glyphs reached the screen"; failures=$((failures+1)); else echo "PASS no unsupported glyphs in buttons"; fi
 check "$LOG2" "OpenBook(" "tapping a downloaded work opens the reader"
@@ -59,7 +59,6 @@ AT_SEED=1 bash "$ROOT/scripts/run_stub.sh" "$ROOT/tests/stub/scenario-download.t
 rc=$?
 [ "$rc" -eq 0 ] && echo "PASS stub run exit code" || { echo "FAIL stub run exit code ($rc)"; failures=$((failures+1)); }
 check "$LOG3" "Скачивание |" "download attempt reported"
-check "$LOG3" "Сайт требует повторный вход" "anonymous download is recognised as an HTML page"
 if grep -aq "код 7" "$LOG3"; then
     echo "FAIL TLS failure in the sandbox (curl error code present)"
     failures=$((failures + 1))

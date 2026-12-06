@@ -4,19 +4,19 @@
 shot 01-home
 
 # "Моя библиотека" -> cached list, no network needed
-touch 600 400
+touch 600 855
 shot 02-library-page1
 
 # page number "2" in the row above the footer (fixed-size buttons)
-touch 691 1465
+touch 632 1465
 shot 03-library-page2
 
 # page number "1"
-touch 573 1465
+touch 514 1465
 shot 04-library-page1-again
 
 # tap the first row: it is marked downloaded, so the app must call OpenBook, not the network
-touch 600 355
+touch 1120 348
 shot 05-after-open
 
 # back to home

@@ -1,13 +1,13 @@
 # End of the book: after the last page the app offers "Прочитано" and POSTs the state.
 shot 01-home
-touch 600 600
+touch 600 1010
 touch 600 245
 touch 600 385
 touch 400 1600
 shot 02-library
 
 # work 2002: downloads are refused, so the built-in reader opens
-touch 600 505
+touch 1120 558
 shot 03-reader
 
 # flip to the end of the last chapter

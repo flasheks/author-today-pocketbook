@@ -75,7 +75,7 @@ def library_page(state="reading"):
             '<div class="workcard no-status" data-work-id="%d" '
             'data-work=\'{"id":%d,"state":"%s","isLiked":false,"marks":[],"format":"EBook"}\'>'
             '<div class="work-cover-wrapper"><div class="work-cover"><div class="work-cover-content">'
-            '<img src="cover-%d.jpg" alt="" class="cover-image ebook-cover-image" /></div></div></div>'
+            '<img src="/cover/%d.jpg" alt="" class="cover-image ebook-cover-image" /></div></div></div>'
             "<div class=\"workcard-title\">%s</div>"
             "<div class=\"workcard-authors\">%s</div></div>"
             % (work_id, work_id, STATES.get(str(work_id), "reading"), work_id, title, author)
@@ -91,6 +91,18 @@ STATES = {str(w[0]): w[3] for w in WORKS}
 # The same scheme as the real site: the page carries userId and the chapter list,
 # the chapter endpoint returns XOR-obfuscated text keyed by the Reader-Secret
 # header (reverse(secret) + "@_@" + userId, per UTF-16 unit see reader.cpp).
+# Minimal 1x1 grey JPEG, enough for the app's magic-byte check and for the file cache.
+COVER_JPEG = bytes.fromhex(
+    "ffd8ffe000104a46494600010100000100010000ffdb004300080606070605080707070909080a0c"
+    "140d0c0b0b0c1912130f141d1a1f1e1d1a1c1c20242e2720222c231c1c2837292c30313434341f27"
+    "393d38323c2e333432ffc0000b080001000101011100ffc4001f000001050101010101010000000000"
+    "00000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105"
+    "122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728"
+    "292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a"
+    "838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6"
+    "c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffda0008010100"
+    "003f00fbfeffd9")
+
 READER_SECRET = "ZmFrZS1zZWNyZXQtbG9jYWwtZG91Ymxl"
 READER_USER_ID = 4242
 READER_SESSION_ID = "00000000-1111-2222-3333-444444444444"
@@ -196,6 +208,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, library_page("none"))  # no more pages in the stub
                 else:
                     self._send(200, library_page(state))
+        elif path.startswith("/cover/"):
+            # A tiny valid JPEG: the app only checks the magic bytes and caches the file.
+            self._send(200, COVER_JPEG, "image/jpeg")
         elif path == "/work/download":
             if not self._authorised():
                 # The real site answers with a page instead of a file for anonymous users.

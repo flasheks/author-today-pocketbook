@@ -36,4 +36,7 @@ struct Config {
     std::string chapterPath(const std::string &workId, const std::string &chapterId) const;
     // Works we already offered the "mark as read" dialog for.
     std::string statusAskedPath() const;
+    // Book covers (downloaded JPEGs) and the app logo shipped in our lib dir.
+    std::string coversDir() const;
+    std::string coverPath(const std::string &workId) const;
 };

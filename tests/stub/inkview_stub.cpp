@@ -625,6 +625,97 @@ void ClearTimer(iv_timerproc tproc) {
     if (g_weakTimer == tproc) g_weakTimer = nullptr;
 }
 
+namespace {
+ImageSignatureType signatureOf(const char *path) {
+    std::string name = path ? path : "";
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) return kImgTypePNG;
+    if (name.size() > 4 && (name.compare(name.size() - 4, 4, ".jpg") == 0 ||
+                            name.compare(name.size() - 5, 5, ".jpeg") == 0)) {
+        return kImgTypeJPG;
+    }
+    return kImgTypeUnknown;
+}
+}  // namespace
+
+// The stub reports a 4-bit canvas like the Era framebuffer.
+static icanvas g_stubCanvas;
+
+icanvas *GetCanvas() {
+    g_stubCanvas.width = g_width;
+    g_stubCanvas.height = g_height;
+    g_stubCanvas.scanline = g_width / 2;
+    g_stubCanvas.depth = 4;
+    g_stubCanvas.clipx1 = 0;
+    g_stubCanvas.clipx2 = g_width;
+    g_stubCanvas.clipy1 = 0;
+    g_stubCanvas.clipy2 = g_height;
+    g_stubCanvas.addr = nullptr;
+    return &g_stubCanvas;
+}
+
+ImageSignatureType GetImageType(const char *path) {
+    fprintf(stderr, "[stub] GetImageType(%s)\n", path ? path : "");
+    return signatureOf(path);
+}
+
+ibitmap *LoadPNG(const char *path, int dither) {
+    (void)dither;
+    fprintf(stderr, "[stub] LoadPNG(%s)\n", path ? path : "");
+    return nullptr;
+}
+
+ibitmap *LoadPNGStretch(const char *path, int width, int height, int proportional, int dither) {
+    (void)width;
+    (void)height;
+    (void)proportional;
+    (void)dither;
+    fprintf(stderr, "[stub] LoadPNGStretch(%s)\n", path ? path : "");
+    return nullptr;
+}
+
+ibitmap *LoadJPEG(const char *path, int w, int h, int br, int co, int proportional) {
+    (void)w;
+    (void)h;
+    (void)br;
+    (void)co;
+    (void)proportional;
+    fprintf(stderr, "[stub] LoadJPEG(%s)\n", path ? path : "");
+    return nullptr;
+}
+
+ibitmap *LoadImageToFormat(const char *path, PixelFormat format) {
+    (void)format;
+    fprintf(stderr, "[stub] LoadImageToFormat(%s)\n", path ? path : "");
+    return nullptr;
+}
+
+ibitmap *CopyBitmapDepth8To4(const ibitmap *bmp) {
+    (void)bmp;
+    return nullptr;
+}
+
+// Images are not decoded by the stub: the UI falls back to placeholders, but the app
+// still exercises the "try to load" path and can be tested by the files it writes.
+ibitmap *LoadBitmap(const char *filename) {
+    fprintf(stderr, "[stub] LoadBitmap(%s)\n", filename ? filename : "");
+    return nullptr;
+}
+
+void StretchBitmap(int x, int y, int w, int h, const ibitmap *src, int flags) {
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    (void)src;
+    (void)flags;
+}
+
+void DrawBitmap(int x, int y, const ibitmap *b) {
+    (void)x;
+    (void)y;
+    (void)b;
+}
+
 void OpenFontSelector(const char *title, const char *font, int with_size,
                       iv_fontselecthandler hproc) {
     fprintf(stderr, "[stub] OpenFontSelector(%s, %s, %d)\n", title ? title : "",
