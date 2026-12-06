@@ -150,6 +150,7 @@ void syncLibrary();
 void captureScreen(const char *tag);
 void ensureCoversForPage();
 void openLocalBook(const Work &work);
+void openDownloadedBook(const Work &work);
 void applyReaderStyleChange();
 void updateLocalWorkState(const std::string &workId, const std::string &state);
 void onIdTyped(char *value);
@@ -714,6 +715,9 @@ void relayoutReader() {
                 heading[i].heading = true;
                 heading[i].paragraphStart = false;
             }
+            reader::TextLine gapLine;
+            gapLine.text = "";
+            heading.push_back(gapLine);
             g.rLines.insert(g.rLines.begin(), heading.begin(), heading.end());
         }
     }
@@ -863,6 +867,19 @@ void adjustReaderSpacing(int delta) {
     g.cfg.readerLineSpacing = spacing;
     appDebug("line spacing: " + std::to_string(spacing) + "%");
     applyReaderStyleChange();
+}
+
+// Downloaded book: the user chooses between the built-in reader and the stock one.
+void openDownloadedBook(const Work &work) {
+    int choice = DialogSynchro(ICON_QUESTION, work.title.empty() ? "Книга" : work.title.c_str(),
+                               "Где открыть эту книгу?", "Наша читалка", "Читалка ридера",
+                               nullptr);
+    if (choice == 1) {
+        openLocalBook(work);
+    } else if (choice == 2) {
+        AddLastOpen(work.localPath.c_str());
+        OpenBook(work.localPath.c_str(), "", 0);
+    }
 }
 
 // Downloaded FB2: the built-in reader works on the local file (chapters come from the
@@ -1296,7 +1313,7 @@ ibitmap *coverBitmap(const std::string &id) {
 
 int libraryListTop() { return 290; }
 int libraryColumns() { return g.gridMode ? 3 : 1; }
-int libraryRowHeight() { return g.gridMode ? 332 : 210; }
+int libraryRowHeight() { return g.gridMode ? 366 : 210; }
 int libraryRowsPerPage() {
     int wide = ui::rowsPerPage(footerTop() - libraryListTop(), libraryRowHeight());
     bool needNav = ui::pageCount((int)g.works.size(), wide * libraryColumns()) > 1;
@@ -1584,7 +1601,7 @@ void drawReader() {
         const reader::TextLine &line = g.rLines[index];
         if (line.heading) {
             text(MARGIN, y, width, lineH, line.text, g.fontReaderBold, BLACK,
-                 ALIGN_LEFT | VALIGN_TOP);
+                 ALIGN_CENTER | VALIGN_TOP);
             y += lineH;
             continue;
         }
@@ -1872,7 +1889,7 @@ void onTouch(int x, int y) {
         size_t index = (size_t)(action - A_WORK_BASE);
         if (index >= g.works.size()) return;
         if (g.works[index].downloaded()) {
-            openLocalBook(g.works[index]);
+            openDownloadedBook(g.works[index]);
         } else {
             // "Читать" for a book that is not downloaded: the built-in online reader.
             openReader(g.works[index]);

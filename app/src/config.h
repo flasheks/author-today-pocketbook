@@ -17,6 +17,7 @@ struct Config {
     std::string libraryState = "reading";
     std::string libraryBase;
     bool libraryGrid = false;  // library shows covers in a grid instead of rows
+    std::string localReader = "ask";  // downloaded books: ask / builtin / stock
 
     // flashDir is the reader's user partition (FLASHDIR from inkview.h, "/mnt/ext1").
     // Passing it explicitly keeps this module testable on a normal PC.
