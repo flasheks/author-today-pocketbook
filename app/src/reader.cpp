@@ -311,6 +311,25 @@ std::vector<TextLine> wrapText(const std::string &text, int maxWidth, int indent
     return lines;
 }
 
+size_t mapChapter(const std::vector<ReaderChapter> &local, size_t localIndex,
+                  const std::vector<ReaderChapter> &site) {
+    if (site.empty()) return 0;
+    if (localIndex >= local.size()) return site.size() - 1;
+
+    // The FB2 titles usually repeat the site's chapter titles.
+    const std::string &title = local[localIndex].title;
+    if (!title.empty()) {
+        for (size_t i = 0; i < site.size(); i++) {
+            if (site[i].title == title) return i;
+        }
+    }
+    if (local.size() <= 1) return 0;
+    double share = (double)localIndex / (double)(local.size() - 1);
+    size_t index = (size_t)(share * (double)(site.size() - 1) + 0.5);
+    if (index >= site.size()) index = site.size() - 1;
+    return index;
+}
+
 std::vector<size_t> paginate(const std::vector<TextLine> &lines, int linesPerPage) {
     std::vector<size_t> pages;
     if (linesPerPage < 1) linesPerPage = 1;

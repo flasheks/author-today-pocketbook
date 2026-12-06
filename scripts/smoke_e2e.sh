@@ -51,6 +51,8 @@ echo "== protocol (fake server log) =="
 check "$SERVER_LOG" "POST /account/login" "login POST reached the server"
 check "$SERVER_LOG" "/home/library" "library page requested"
 check "$SERVER_LOG" "/work/download" "download requested"
+check "$SERVER_LOG" "GET /reader/2001" "the local FB2 linked to the site chapter list"
+check "$SERVER_LOG" "POST /st/v1/reader/update-progress" "the local position was pushed to the site"
 
 echo
 echo "== app behaviour =="

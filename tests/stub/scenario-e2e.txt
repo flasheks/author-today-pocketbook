@@ -19,3 +19,7 @@ shot 04-library
 # first row: download from the fake /work/download and offer to open
 touch 1120 395
 shot 05-after-download
+
+# one page turn: the local position becomes ahead of the site's and is pushed there
+touch 1050 840
+shot 06-local-reader-page2

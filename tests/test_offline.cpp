@@ -7,6 +7,7 @@
 #include "../app/src/ata.h"
 #include "../app/src/config.h"
 #include "../app/src/fb2.h"
+#include "../app/src/reader.h"
 #include "../app/src/paging.h"
 #include "../app/src/util.h"
 
@@ -431,6 +432,41 @@ int main() {
               "fb2 parsed from zip", zipErr);
         check(zipBook.chapters.size() == 2, "zip chapters",
               std::to_string(zipBook.chapters.size()));
+    }
+
+    // ---- mapping local FB2 chapters onto the site's chapter list -------------
+    {
+        std::vector<ReaderChapter> local;
+        ReaderChapter l1;
+        l1.id = "0";
+        l1.title = "Глава 1. Начало";
+        local.push_back(l1);
+        ReaderChapter l2;
+        l2.id = "1";
+        l2.title = "Глава 2. Продолжение";
+        local.push_back(l2);
+        ReaderChapter l3;
+        l3.id = "2";
+        l3.title = "Эпилог";
+        local.push_back(l3);
+
+        std::vector<ReaderChapter> site;
+        ReaderChapter s1;
+        s1.id = "9001";
+        s1.title = "Глава 1. Начало";
+        s1.textLength = 1000;
+        site.push_back(s1);
+        ReaderChapter s2;
+        s2.id = "9002";
+        s2.title = "Глава 2. Продолжение";
+        s2.textLength = 2000;
+        site.push_back(s2);
+
+        check(reader::mapChapter(local, 0, site) == 0, "local chapter mapped by title (first)");
+        check(reader::mapChapter(local, 1, site) == 1, "local chapter mapped by title (second)");
+        check(reader::mapChapter(local, 2, site) == 1, "unknown chapter falls back proportionally");
+        check(reader::mapChapter(local, 0, std::vector<ReaderChapter>()) == 0,
+              "empty site list maps to the first chapter");
     }
 
     printf("\n%s (%d failure(s))\n", failures == 0 ? "ALL OFFLINE TESTS PASSED" : "OFFLINE TESTS FAILED",

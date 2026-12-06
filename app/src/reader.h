@@ -69,6 +69,11 @@ typedef std::function<int(const std::string &)> MeasureFn;
 std::vector<TextLine> wrapText(const std::string &text, int maxWidth, int indentWidth,
                                const MeasureFn &measure);
 
+// Maps a chapter of a local book (FB2) to the site's chapter list: by title when the
+// titles match, otherwise proportionally. Returns 0 for an empty site list.
+size_t mapChapter(const std::vector<ReaderChapter> &local, size_t localIndex,
+                  const std::vector<ReaderChapter> &site);
+
 // Line indexes of page starts for a fixed number of lines per page (>= 1).
 std::vector<size_t> paginate(const std::vector<TextLine> &lines, int linesPerPage);
 
