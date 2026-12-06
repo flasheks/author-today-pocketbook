@@ -29,8 +29,12 @@ FB2 = (
     "<description><title-info><book-title>Наследник уровня ХI</book-title>"
     "<author><first-name>Андрей</first-name><last-name>Еслер</last-name></author>"
     "</title-info></description>"
-    "<body><section><p>Проверочный текст из локального двойника author.today.</p>"
-    "</section></body></FictionBook>\n"
+    "<body>"
+    "<section><title><p>Глава 1. Начало</p></title>"
+    "<p>Проверочный текст из локального двойника author.today.</p></section>"
+    "<section><title><p>Глава 2. Продолжение</p></title>"
+    "<p>Второй раздел локального FB2.</p></section>"
+    "</body></FictionBook>\n"
 )
 
 LOGIN_PAGE = """<!DOCTYPE html><html><head><title>Вход</title></head><body>

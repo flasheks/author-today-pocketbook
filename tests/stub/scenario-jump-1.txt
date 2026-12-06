@@ -13,5 +13,5 @@ touch 1000 800
 touch 1000 800
 shot 04-reader-page
 touch 632 840
-touch 632 920
+touch 632 964
 shot 05-back-to-library

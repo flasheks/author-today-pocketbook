@@ -6,6 +6,7 @@
 
 #include <inkview.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <dlfcn.h>
@@ -18,6 +19,7 @@
 
 #include "ata.h"
 #include "config.h"
+#include "fb2.h"
 #include "paging.h"
 #include "reader.h"
 #include "util.h"
@@ -56,6 +58,8 @@ enum Action {
     A_SHELF_FINISHED,
     A_SHELF_SAVED,
     A_SHELF_DISLIKED,
+    A_SHELF_DOWNLOADED,
+    A_TOGGLE_GRID,
     A_TOGGLE_FORMAT,
     A_LOGOUT,
     A_READ_PREV,
@@ -100,6 +104,9 @@ struct AppState {
     std::string libraryState = "reading";  // current shelf: reading/saved/finished/disliked
     bool settingsFromReader = false;  // "Назад" in Settings returns to the book
     bool debug = false;               // verbose log + screen capture (a "debug" file)
+    bool gridMode = false;            // library: cover grid instead of rows
+    bool rLocal = false;              // reader shows a downloaded FB2, not the site
+    std::vector<std::string> rLocalTexts;  // chapter texts of the local book
     ibitmap *logo = nullptr;          // author.today mark for the home screen
     std::map<std::string, ibitmap *> covers;  // decoded book covers by work id
     std::string loginField;
@@ -126,6 +133,7 @@ struct AppState {
     size_t rPage = 0;
     int tocPage = 0;
     ifont *fontReader = nullptr;
+    ifont *fontReaderBold = nullptr;  // chapter headings
 };
 
 AppState g;
@@ -141,6 +149,7 @@ void refresh();
 void syncLibrary();
 void captureScreen(const char *tag);
 void ensureCoversForPage();
+void openLocalBook(const Work &work);
 void applyReaderStyleChange();
 void updateLocalWorkState(const std::string &workId, const std::string &state);
 void onIdTyped(char *value);
@@ -173,6 +182,19 @@ ifont *openFontSafe(const char *name, int size) {
 
 // Reader text: 44 px with 1.2 line spacing (OpenFontEx sets the line height), so the
 // page stays airy without losing lines.
+ifont *openReaderFont();
+
+ifont *openReaderFontBold() {
+    int size = g.cfg.readerFontSize;
+    if (size < 28 || size > 80) size = 44;
+    int spacing = g.cfg.readerLineSpacing;
+    if (spacing < 100 || spacing > 200) spacing = 120;
+    const int lineHeight = (size * spacing + 50) / 100;
+    ifont *font = OpenFontEx(DEFAULTFONTB, size, lineHeight, 1);
+    if (!font) font = OpenFont(DEFAULTFONTB, size, 1);
+    return font ? font : openReaderFont();
+}
+
 ifont *openReaderFont() {
     int size = g.cfg.readerFontSize;
     if (size < 28 || size > 80) size = 44;
@@ -397,11 +419,17 @@ void downloadWork(size_t index) {
     refresh();
     int choice = DialogSynchro(ICON_QUESTION, "Готово", "Книга сохранена. Открыть сейчас?", "Открыть",
                                "Позже", nullptr);
-    if (choice == 1) OpenBook(path.c_str(), "", 0);
+    if (choice == 1) {
+        Work opened = g.works[index];
+        opened.localPath = path;
+        if (index < g.works.size()) g.works[index].localPath = path;
+        openLocalBook(opened);
+    }
 }
 
 std::string shelfLabel(const std::string &state) {
     if (state == "all") return "Все книги";
+    if (state == "downloaded") return "Скачанные";
     if (state == "finished") return "Прочитано";
     if (state == "saved") return "Отложено";
     if (state == "disliked") return "Не интересно";
@@ -409,12 +437,50 @@ std::string shelfLabel(const std::string &state) {
 }
 
 // Switches the library shelf: cached list first (instant), then the site.
+// "Скачанные": a purely local shelf - every cached shelf is merged and filtered by the
+// files that are really on the device. No network, works offline.
+void loadDownloadedShelf() {
+    static const char *states[] = {"all", "reading", "finished", "saved", "disliked"};
+    std::vector<Work> merged;
+    for (size_t s = 0; s < sizeof(states) / sizeof(states[0]); s++) {
+        std::vector<Work> shelf;
+        g.ata.loadCachedLibrary(shelf, states[s]);
+        for (size_t i = 0; i < shelf.size(); i++) {
+            bool seen = false;
+            for (size_t k = 0; k < merged.size(); k++) {
+                if (merged[k].id == shelf[i].id) {
+                    seen = true;
+                    break;
+                }
+            }
+            if (!seen) merged.push_back(shelf[i]);
+        }
+    }
+    g.ata.applyDownloadMarks(merged);
+    std::vector<Work> only;
+    for (size_t i = 0; i < merged.size(); i++) {
+        if (merged[i].downloaded()) only.push_back(merged[i]);
+    }
+    std::stable_sort(only.begin(), only.end(), [](const Work &a, const Work &b) {
+        return a.title < b.title;
+    });
+    g.works = only;
+}
+
 void switchShelf(const std::string &state) {
     if (g.libraryState == state) return;
     g.libraryState = state;
     g.cfg.libraryState = state;
     g.cfg.save();
     g.page = 0;
+    if (state == "downloaded") {
+        // Local shelf: files already on the device, no network at all.
+        loadDownloadedShelf();
+        ensureCoversForPage();
+        g.screen = SC_LIBRARY;
+        refresh();
+        return;
+    }
     std::vector<Work> cached;
     g.ata.loadCachedLibrary(cached, state);
     g.ata.applyDownloadMarks(cached);
@@ -427,6 +493,12 @@ void switchShelf(const std::string &state) {
 }
 
 void syncLibrary() {
+    if (g.libraryState == "downloaded") {
+        loadDownloadedShelf();
+        ensureCoversForPage();
+        refresh();
+        return;
+    }
     if (!g.ata.hasCookies() && g.loginField.empty()) {
         Message(ICON_WARNING, "Вход", "Сначала войдите в аккаунт author.today", 5000);
         return;
@@ -628,6 +700,23 @@ void relayoutReader() {
     SetFont(g.fontReader, BLACK);
     reader::MeasureFn measure = [](const std::string &s) { return StringWidth(s.c_str()); };
     g.rLines = reader::wrapText(g.rText, g.width - 2 * MARGIN, readerIndent(), measure);
+
+    // The chapter title belongs to the first page of the chapter, as a heading: it is
+    // wrapped with the bold font and takes the same line height, so pagination stays
+    // uniform and no separate "loading" screen is needed.
+    if (g.rChapter < g.rBook.chapters.size() && g.fontReaderBold) {
+        const std::string title = g.rBook.chapters[g.rChapter].title;
+        if (!title.empty()) {
+            SetFont(g.fontReaderBold, BLACK);
+            std::vector<reader::TextLine> heading =
+                reader::wrapText(title, g.width - 2 * MARGIN, 0, measure);
+            for (size_t i = 0; i < heading.size(); i++) {
+                heading[i].heading = true;
+                heading[i].paragraphStart = false;
+            }
+            g.rLines.insert(g.rLines.begin(), heading.begin(), heading.end());
+        }
+    }
     g.rPages = reader::paginate(g.rLines, readerLinesPerPage());
     if (g.rPage >= g.rPages.size()) g.rPage = g.rPages.size() - 1;
     appDebug("reader layout: " + std::to_string(g.width) + "x" + std::to_string(g.height) +
@@ -669,7 +758,23 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
     if (index >= g.rBook.chapters.size()) return false;
     const std::string title = g.rBook.chapters[index].title;
 
-    // The reader turns Wi-Fi off when it is idle, so a chapter that is not cached
+    // A downloaded FB2 lives in memory: no network, no cache, no prefetch.
+    if (g.rLocal) {
+        if (index >= g.rLocalTexts.size()) return false;
+        g.rChapter = index;
+        g.rText = g.rLocalTexts[index];
+        g.rPage = 0;
+        relayoutReader();
+        g.rPage = readerPageFromPercent(chapterPercent);
+        bool sameLayout = pageHintTotal <= 0 || (size_t)pageHintTotal == g.rPages.size();
+        if (pageHint >= 0 && sameLayout && (size_t)pageHint < g.rPages.size()) {
+            g.rPage = (size_t)pageHint;
+        }
+        saveReadingPosition();
+        return true;
+    }
+
+    // The reader turns Wi-Fi off' when it is idle, so a chapter that is not cached
     // yet needs the connection back before the request (cached ones do not).
     if (!g.ata.hasCachedChapter(g.rBook, g.rBook.chapters[index].id)) {
         if (!ensureNetwork(true)) {
@@ -678,7 +783,11 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
         }
     }
 
-    showBusy("Глава", title.empty() ? ("№" + std::to_string(index + 1)) : title);
+    // A cached chapter opens instantly: no full-screen "Глава N" flash, the title is
+    // drawn as a heading on the first page instead.
+    if (!g.ata.hasCachedChapter(g.rBook, g.rBook.chapters[index].id)) {
+        showBusy("Глава", title.empty() ? ("№" + std::to_string(index + 1)) : title);
+    }
     std::string text;
     std::string err;
     if (!g.ata.fetchReaderChapter(g.rBook, g.rBook.chapters[index].id, text, err)) {
@@ -720,6 +829,7 @@ void applyReaderStyleChange() {
     // The old font is not closed: it may still be the current font of the canvas, and
     // font changes come from user taps, not from a loop, so the leak is negligible.
     g.fontReader = openReaderFont();
+    g.fontReaderBold = openReaderFontBold();
     if (!g.rText.empty() && !g.rPages.empty()) {
         double percent = readerChapterPercent();
         relayoutReader();
@@ -755,7 +865,66 @@ void adjustReaderSpacing(int delta) {
     applyReaderStyleChange();
 }
 
+// Downloaded FB2: the built-in reader works on the local file (chapters come from the
+// FB2 sections). EPUB and damaged files fall back to the stock reader.
+void openLocalBook(const Work &work) {
+    const std::string &path = work.localPath;
+    std::string lower = util::toLowerAscii(path);
+    if (!util::endsWith(lower, ".fb2") && !util::endsWith(lower, ".fb2.zip") &&
+        !util::endsWith(lower, ".zip")) {
+        AddLastOpen(path.c_str());
+        OpenBook(path.c_str(), "", 0);
+        return;
+    }
+    std::string xml;
+    std::string err;
+    ReaderBook book;
+    std::vector<std::string> texts;
+    if (!fb2::readBookFile(path, xml, err) || !fb2::parseFb2(xml, book, texts, err)) {
+        appLog("local fb2: " + err);
+        Message(ICON_WARNING, "Чтение", ("Не удалось прочитать FB2 (" + err +
+                                          ") — открываю штатной читалкой").c_str(), 6000);
+        AddLastOpen(path.c_str());
+        OpenBook(path.c_str(), "", 0);
+        return;
+    }
+    book.workId = work.id;
+    if (book.title.empty()) book.title = work.title;
+    if (book.author.empty()) book.author = work.author;
+
+    g.rLocal = true;
+    g.rLocalTexts = texts;
+    g.rBook = book;
+    g.rText.clear();
+    g.rLines.clear();
+    g.rPages.clear();
+    g.rPage = 0;
+    g.tocPage = 0;
+
+    size_t chapter = 0;
+    double percent = 0;
+    int pageHint = -1;
+    int pageHintTotal = -1;
+    SavedPosition saved;
+    if (loadReadingPosition(work.id, saved)) {
+        for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
+            if (g.rBook.chapters[i].id == saved.chapterId) {
+                chapter = i;
+                percent = saved.percent >= 0 ? saved.percent : 0;
+                pageHint = saved.page;
+                pageHintTotal = saved.totalPages;
+                break;
+            }
+        }
+    }
+    if (!loadReaderChapter(chapter, percent, pageHint, pageHintTotal)) return;
+    g.screen = SC_READER;
+    refresh();
+}
+
 void openReader(const Work &work) {
+    g.rLocal = false;
+    g.rLocalTexts.clear();
     if (!ensureNetwork(true)) {
         refresh();
         return;
@@ -1126,13 +1295,15 @@ ibitmap *coverBitmap(const std::string &id) {
 }
 
 int libraryListTop() { return 290; }
-int libraryRowHeight() { return 210; }
-int libraryPerPage() {
-    int perPageWide = ui::rowsPerPage(footerTop() - libraryListTop(), libraryRowHeight());
-    bool needNav = ui::pageCount((int)g.works.size(), perPageWide) > 1;
+int libraryColumns() { return g.gridMode ? 3 : 1; }
+int libraryRowHeight() { return g.gridMode ? 332 : 210; }
+int libraryRowsPerPage() {
+    int wide = ui::rowsPerPage(footerTop() - libraryListTop(), libraryRowHeight());
+    bool needNav = ui::pageCount((int)g.works.size(), wide * libraryColumns()) > 1;
     return ui::rowsPerPage(footerTop() - (needNav ? 130 : 0) - libraryListTop(),
                            libraryRowHeight());
 }
+int libraryPerPage() { return libraryRowsPerPage() * libraryColumns(); }
 
 // Downloads covers for the works of the page the user is looking at (max 5 per call).
 void ensureCoversForPage() {
@@ -1185,6 +1356,7 @@ void drawLibrary() {
         {"finished", "Прочитано", A_SHELF_FINISHED},
         {"saved", "Отложено", A_SHELF_SAVED},
         {"disliked", "Не интересно", A_SHELF_DISLIKED},
+        {"downloaded", "Скачанные", A_SHELF_DOWNLOADED},
     };
     int count = (int)(sizeof(shelves) / sizeof(shelves[0]));
     int gap = 12;
@@ -1203,47 +1375,82 @@ void drawLibrary() {
              g.fontText, DGRAY, ALIGN_CENTER | VALIGN_TOP);
     }
 
-    // Row: cover | title + author | "Читать" / "Скачать" buttons.
-    int y = listTop;
-    int rowH = libraryRowHeight();
-    const int coverW = 96;
-    const int coverH = 128;
-    const int buttonW = 190;
-    const int buttonH = 80;
-    const int buttonX = g.width - MARGIN - buttonW;
+    // Two layouts over the same data: rows (cover, title, buttons) or a cover grid.
     int first = ui::firstIndex(g.page, perPage);
-    for (int i = 0; i < perPage; i++) {
-        int index = first + i;
-        if (index >= (int)g.works.size()) break;
-        const Work &w = g.works[index];
-        int coverX = MARGIN + 4;
-        int coverY = y + (rowH - coverH) / 2;
-        DrawRect(coverX, coverY, coverW, coverH, LGRAY);
-        ibitmap *cover = coverBitmap(w.id);
-        if (cover) {
-            StretchBitmap(coverX + 1, coverY + 1, coverW - 2, coverH - 2, cover, 0);
+    if (g.gridMode) {
+        const int columns = 3;
+        const int gapX = 16;
+        const int cellW = (g.width - 2 * MARGIN - (columns - 1) * gapX) / columns;
+        const int cellH = libraryRowHeight();
+        const int gridCoverW = 150;
+        const int gridCoverH = 200;
+        for (int i = 0; i < perPage; i++) {
+            int index = first + i;
+            if (index >= (int)g.works.size()) break;
+            const Work &w = g.works[index];
+            int column = i % columns;
+            int row = i / columns;
+            int x = MARGIN + column * (cellW + gapX);
+            int y = listTop + row * cellH;
+
+            int coverX = x + (cellW - gridCoverW) / 2;
+            DrawRect(coverX, y, gridCoverW, gridCoverH, LGRAY);
+            ibitmap *cover = coverBitmap(w.id);
+            if (cover) {
+                StretchBitmap(coverX + 1, y + 1, gridCoverW - 2, gridCoverH - 2, cover, 0);
+            }
+            addHit(coverX, y, gridCoverW, gridCoverH, A_WORK_BASE + index);
+            text(x, y + gridCoverH + 6, cellW, 76, w.title, g.fontSmall, BLACK,
+                 ALIGN_CENTER | VALIGN_TOP);
+            int buttonW = 150;
+            button(x + (cellW - buttonW) / 2, y + gridCoverH + 84, buttonW, 52,
+                   w.downloaded() ? "Скачано" : "Скачать", A_DOWNLOAD_BASE + index, false,
+                   g.fontSmall);
         }
-        int textX = coverX + coverW + 16;
-        int textW = buttonX - 16 - textX;
-        text(textX, y + 12, textW, 70, w.title, g.fontText, BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
-        std::string sub = w.author.empty() ? ("#" + w.id) : (w.author + "  ·  #" + w.id);
-        text(textX, y + 82, textW, 50, sub, g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
-        if (w.downloaded()) {
-            text(textX, y + 138, textW, 40, "есть в памяти ридера", g.fontSmall, DGRAY,
+    } else {
+        int y = listTop;
+        int rowH = libraryRowHeight();
+        const int coverW = 96;
+        const int coverH = 128;
+        const int buttonW = 190;
+        const int buttonH = 80;
+        const int buttonX = g.width - MARGIN - buttonW;
+        for (int i = 0; i < perPage; i++) {
+            int index = first + i;
+            if (index >= (int)g.works.size()) break;
+            const Work &w = g.works[index];
+            int coverX = MARGIN + 4;
+            int coverY = y + (rowH - coverH) / 2;
+            DrawRect(coverX, coverY, coverW, coverH, LGRAY);
+            ibitmap *cover = coverBitmap(w.id);
+            if (cover) {
+                StretchBitmap(coverX + 1, coverY + 1, coverW - 2, coverH - 2, cover, 0);
+            }
+            int textX = coverX + coverW + 16;
+            int textW = buttonX - 16 - textX;
+            text(textX, y + 12, textW, 70, w.title, g.fontText, BLACK,
                  ALIGN_LEFT | VALIGN_MIDDLE);
+            std::string sub = w.author.empty() ? ("#" + w.id) : (w.author + "  ·  #" + w.id);
+            text(textX, y + 82, textW, 50, sub, g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
+            if (w.downloaded()) {
+                text(textX, y + 138, textW, 40, "есть в памяти ридера", g.fontSmall, DGRAY,
+                     ALIGN_LEFT | VALIGN_MIDDLE);
+            }
+            button(buttonX, y + 18, buttonW, buttonH, "Читать", A_WORK_BASE + index, true,
+                   g.fontSmall);
+            button(buttonX, y + 110, buttonW, buttonH, w.downloaded() ? "Скачано" : "Скачать",
+                   A_DOWNLOAD_BASE + index, false, g.fontSmall);
+            DrawLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
+            y += rowH;
         }
-        button(buttonX, y + 18, buttonW, buttonH, "Читать", A_WORK_BASE + index, true,
-               g.fontSmall);
-        button(buttonX, y + 110, buttonW, buttonH, w.downloaded() ? "Скачано" : "Скачать",
-               A_DOWNLOAD_BASE + index, false, g.fontSmall);
-        DrawLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
-        y += rowH;
     }
 
     int fy = footerTop();
-    int bw = (g.width - 2 * MARGIN - 20) / 2;
+    int bw = (g.width - 2 * MARGIN - 2 * 16) / 3;
     button(MARGIN, fy, bw, 100, "Обновить", A_SYNC, true);
-    button(MARGIN + bw + 20, fy, bw, 100, "Назад", A_BACK, false);
+    button(MARGIN + bw + 16, fy, bw, 100, g.gridMode ? "Списком" : "Сеткой", A_TOGGLE_GRID,
+           false);
+    button(MARGIN + 2 * (bw + 16), fy, bw, 100, "Назад", A_BACK, false);
 
     // Row above the footer (only for a multi-page list):
     // "Предыдущая" | page numbers of one fixed size | "Следующая".
@@ -1375,6 +1582,12 @@ void drawReader() {
         size_t index = start + (size_t)i;
         if (index >= g.rLines.size()) break;
         const reader::TextLine &line = g.rLines[index];
+        if (line.heading) {
+            text(MARGIN, y, width, lineH, line.text, g.fontReaderBold, BLACK,
+                 ALIGN_LEFT | VALIGN_TOP);
+            y += lineH;
+            continue;
+        }
         int x = MARGIN + (line.paragraphStart ? indent : 0);
         int avail = width - (line.paragraphStart ? indent : 0);
         bool lastOfParagraph = (index + 1 >= g.rLines.size()) || g.rLines[index + 1].paragraphStart;
@@ -1421,10 +1634,24 @@ std::string currentWorkState() {
 
 void drawReaderMenu() {
     header("Чтение", "");
-    if (!g.rBook.title.empty()) {
-        text(MARGIN, 176, g.width - 2 * MARGIN, 56, g.rBook.title, g.fontSmall, DGRAY,
+
+    // Book card: the cover (when cached) and the title, like the library rows.
+    int coverW = 120;
+    int coverH = 160;
+    int top = 176;
+    ibitmap *cover = coverBitmap(g.rBook.workId);
+    if (cover) {
+        DrawRect(MARGIN, top, coverW, coverH, LGRAY);
+        StretchBitmap(MARGIN + 1, top + 1, coverW - 2, coverH - 2, cover, 0);
+    }
+    int titleX = cover ? (MARGIN + coverW + 20) : MARGIN;
+    int titleW = g.width - MARGIN - titleX;
+    text(titleX, top, titleW, 100, g.rBook.title, g.fontText, BLACK, ALIGN_LEFT | VALIGN_TOP);
+    if (!g.rBook.author.empty()) {
+        text(titleX, top + 110, titleW, 50, g.rBook.author, g.fontSmall, DGRAY,
              ALIGN_LEFT | VALIGN_MIDDLE);
     }
+    top += coverH + 24;
     struct MenuItem {
         const char *label;
         int action;
@@ -1437,10 +1664,10 @@ void drawReaderMenu() {
         {"В библиотеку", A_MENU_LIBRARY},
         {"Выход из приложения", A_MENU_EXIT_APP},
     };
-    int y = 254;
+    int y = top;
     for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); i++) {
-        button(MARGIN, y, g.width - 2 * MARGIN, 130, items[i].label, items[i].action, false);
-        y += 150;
+        button(MARGIN, y, g.width - 2 * MARGIN, 120, items[i].label, items[i].action, false);
+        y += 136;
     }
 }
 
@@ -1645,9 +1872,7 @@ void onTouch(int x, int y) {
         size_t index = (size_t)(action - A_WORK_BASE);
         if (index >= g.works.size()) return;
         if (g.works[index].downloaded()) {
-            // On disk: hand it to the stock PocketBook reader, as before.
-            AddLastOpen(g.works[index].localPath.c_str());
-            OpenBook(g.works[index].localPath.c_str(), "", 0);
+            openLocalBook(g.works[index]);
         } else {
             // "Читать" for a book that is not downloaded: the built-in online reader.
             openReader(g.works[index]);
@@ -1753,6 +1978,15 @@ void onTouch(int x, int y) {
         case A_SHELF_FINISHED: switchShelf("finished"); break;
         case A_SHELF_SAVED: switchShelf("saved"); break;
         case A_SHELF_DISLIKED: switchShelf("disliked"); break;
+        case A_SHELF_DOWNLOADED: switchShelf("downloaded"); break;
+        case A_TOGGLE_GRID:
+            g.gridMode = !g.gridMode;
+            g.cfg.libraryGrid = g.gridMode;
+            g.cfg.save();
+            g.page = 0;
+            ensureCoversForPage();
+            refresh();
+            break;
         case A_TO_SETTINGS:
             g.settingsFromReader = false;
             g.screen = SC_SETTINGS;
@@ -1840,8 +2074,10 @@ int handler(int type, int par1, int par2) {
             g.fontText = openFontSafe(DEFAULTFONT, 40);
             g.fontSmall = openFontSafe(DEFAULTFONT, 30);
             g.fontReader = openReaderFont();
+            g.fontReaderBold = openReaderFontBold();
             g.initialized = true;
             g.debug = getenv("AT_DEBUG") != nullptr || util::fileExists(g.cfg.home + "/debug");
+            g.gridMode = g.cfg.libraryGrid;
             {
                 std::string logoPath = g.cfg.home + "/logo.png";
                 if (!util::fileExists(logoPath)) {

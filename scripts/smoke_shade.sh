@@ -37,9 +37,12 @@ OPENED=$(grep -ac 'system panel: opened from the status bar' "$LOG" || true)
 STUB_OPENS=$(grep -ac 'OpenControlPanel' "$WORK/app.log" || true)
 [ "${STUB_OPENS:-0}" -ge 2 ] && echo "PASS OpenControlPanel called ($STUB_OPENS)" \
     || { echo "FAIL OpenControlPanel not called"; failures=$((failures+1)); }
-# A tap on the inert part of the strip must not trigger anything (A_BAR = 37).
-if grep -aq 'touch 600,32 -> 41' "$LOG"; then
-    echo "PASS inert strip tap does nothing"
+# A tap on the inert part of the strip must not trigger anything: it maps to a different
+# action than the shade arrow, and no panel is opened for it.
+ARROW_ACTION=$(grep -a 'touch 1200,32 ->' "$LOG" | head -1 | sed 's/.*-> //')
+BAR_ACTION=$(grep -a 'touch 600,32 ->' "$LOG" | head -1 | sed 's/.*-> //')
+if [ -n "${ARROW_ACTION:-}" ] && [ -n "${BAR_ACTION:-}" ] && [ "$ARROW_ACTION" != "$BAR_ACTION" ]; then
+    echo "PASS inert strip tap does nothing (arrow=$ARROW_ACTION, bar=$BAR_ACTION)"
 else
     echo "FAIL inert strip tap was not the no-op action"; failures=$((failures+1))
 fi

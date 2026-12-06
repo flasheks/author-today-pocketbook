@@ -60,6 +60,7 @@ std::string htmlToText(const std::string &html);
 struct TextLine {
     std::string text;
     bool paragraphStart = false;
+    bool heading = false;  // chapter title line, drawn with the bold font
 };
 
 // Greedy word wrap with a first-line indent. `measure` returns the rendered width

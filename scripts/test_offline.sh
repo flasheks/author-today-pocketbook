@@ -15,6 +15,17 @@ g++ -std=c++14 -O1 -g -Wall -Wextra -Wno-unused-parameter \
     -I"$ROOT/app/src" -I"$ARCHINC" \
     "$ROOT/tests/test_offline.cpp" \
     "$ROOT/app/src/ata.cpp" "$ROOT/app/src/http.cpp" \
-    "$ROOT/app/src/util.cpp" "$ROOT/app/src/config.cpp" "$ROOT/app/src/reader.cpp" \
-    -o "$OUT" -l:libcurl.so.4
+    "$ROOT/app/src/util.cpp" "$ROOT/app/src/config.cpp" "$ROOT/app/src/reader.cpp" "$ROOT/app/src/fb2.cpp" \
+    -o "$OUT" -l:libcurl.so.4 -lz
+# A zipped FB2 (the site returns a ZIP): the test reads it via AT_FB2_ZIP.
+ZIPDIR="$(mktemp -d)"
+cp "$ROOT/tests/fixtures/book.fb2" "$ZIPDIR/"
+python3 - "$ZIPDIR" <<'PY'
+import os, sys, zipfile
+base = sys.argv[1]
+with zipfile.ZipFile(os.path.join(base, "book.fb2.zip"), "w", zipfile.ZIP_DEFLATED) as zf:
+    zf.write(os.path.join(base, "book.fb2"), "book.fb2")
+PY
+export AT_FB2_ZIP="$ZIPDIR/book.fb2.zip"
+export AT_FB2_PLAIN="$ROOT/tests/fixtures/book.fb2"
 "$OUT"

@@ -54,8 +54,8 @@ check "$SERVER_LOG" "/work/download" "download requested"
 
 echo
 echo "== app behaviour =="
-check "$APP_LOG" "OpenBook(" "the downloaded book was handed to the reader"
-check "$APP_LOG" "Скачано" "the row is marked as downloaded"
+check "$APP_LOG" "Глава 1. Начало" "the downloaded FB2 opened in the built-in reader"
+check "$APP_LOG" "двойника" "the FB2 body text is drawn"
 LOG="$WORK/home/system/author.today/debug.log"
 check "$LOG" "login ok" "login succeeded"
 check "$LOG" "library\[reading\]: ok, 2 works" "library parsed two works"

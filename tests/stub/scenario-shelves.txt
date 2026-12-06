@@ -7,11 +7,11 @@ touch 400 1600
 shot 02-library-reading
 
 # filter row: "Все" | "Читаю" | "Прочитано" | "Отложено" | "Не интересно"
-touch 153 221
+touch 133 221
 shot 02a-library-all
 
-touch 631 221
+touch 531 221
 shot 03-library-finished
 
-touch 392 221
+touch 332 221
 shot 04-library-reading-again

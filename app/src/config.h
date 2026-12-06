@@ -16,6 +16,7 @@ struct Config {
     // shelf URL learned from the site, e.g. "/u/id30681446/library".
     std::string libraryState = "reading";
     std::string libraryBase;
+    bool libraryGrid = false;  // library shows covers in a grid instead of rows
 
     // flashDir is the reader's user partition (FLASHDIR from inkview.h, "/mnt/ext1").
     // Passing it explicitly keeps this module testable on a normal PC.

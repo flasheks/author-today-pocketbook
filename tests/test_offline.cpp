@@ -6,6 +6,7 @@
 
 #include "../app/src/ata.h"
 #include "../app/src/config.h"
+#include "../app/src/fb2.h"
 #include "../app/src/paging.h"
 #include "../app/src/util.h"
 
@@ -393,6 +394,44 @@ int main() {
     check(!cached.empty() && cached[0].downloaded(), "cached work marked as downloaded");
     check(cached.size() == 2 && !cached[1].downloaded(),
           "mark ignored when the file is gone", cached.size() == 2 ? cached[1].localPath : "");
+
+    // ---- local FB2 books (the built-in reader) ------------------------------
+    {
+        const char *plain = getenv("AT_FB2_PLAIN");
+        const char *zipped = getenv("AT_FB2_ZIP");
+        std::string xml;
+        std::string fb2Err;
+        ReaderBook book;
+        std::vector<std::string> texts;
+        bool readPlain = plain && fb2::readBookFile(plain, xml, fb2Err);
+        check(readPlain, "fb2 file read", fb2Err);
+        bool parsed = readPlain && fb2::parseFb2(xml, book, texts, fb2Err);
+        check(parsed, "fb2 parsed", fb2Err);
+        check(book.title == "Тестовая книга", "fb2 book title", book.title);
+        check(book.author == "Иван Петров", "fb2 author", book.author);
+        check(book.chapters.size() == 2, "fb2 chapters",
+              std::to_string(book.chapters.size()));
+        if (book.chapters.size() == 2) {
+            check(book.chapters[0].title == "Глава первая", "fb2 chapter title",
+                  book.chapters[0].title);
+            check(texts[0].find("Первый абзац") != std::string::npos, "fb2 first paragraph");
+            check(texts[0].find("Второй абзац") != std::string::npos, "fb2 second paragraph");
+            check(texts[0].find("Глава первая") == std::string::npos,
+                  "fb2 heading is not repeated in the body");
+            check(texts[1].find("второй главы") != std::string::npos, "fb2 chapter text");
+        }
+
+        std::string zippedXml;
+        std::string zipErr;
+        bool readZip = zipped && fb2::readBookFile(zipped, zippedXml, zipErr);
+        check(readZip, "fb2 read from zip", zipErr);
+        ReaderBook zipBook;
+        std::vector<std::string> zipTexts;
+        check(readZip && fb2::parseFb2(zippedXml, zipBook, zipTexts, zipErr),
+              "fb2 parsed from zip", zipErr);
+        check(zipBook.chapters.size() == 2, "zip chapters",
+              std::to_string(zipBook.chapters.size()));
+    }
 
     printf("\n%s (%d failure(s))\n", failures == 0 ? "ALL OFFLINE TESTS PASSED" : "OFFLINE TESTS FAILED",
            failures);

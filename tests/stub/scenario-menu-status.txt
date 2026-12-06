@@ -11,7 +11,7 @@ shot 03-reader
 # centre column opens the menu, 3rd item is "Статус книги"
 touch 632 840
 shot 04-menu
-touch 632 620
+touch 632 692
 shot 05-status-screen
 
 # 3rd status button: "Отложено"
