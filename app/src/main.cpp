@@ -12,6 +12,7 @@
 #include <dlfcn.h>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <ctime>
 #include <string>
@@ -60,6 +61,7 @@ enum Action {
     A_SHELF_DISLIKED,
     A_SHELF_DOWNLOADED,
     A_TOGGLE_GRID,
+    A_CONTINUE,
     A_TOGGLE_FORMAT,
     A_LOGOUT,
     A_READ_PREV,
@@ -149,6 +151,7 @@ void refresh();
 void syncLibrary();
 void captureScreen(const char *tag);
 void ensureCoversForPage();
+ibitmap *coverBitmap(const std::string &id);
 void openLocalBook(const Work &work);
 void openDownloadedBook(const Work &work);
 void applyReaderStyleChange();
@@ -641,12 +644,92 @@ size_t readerPageFromPercent(double percent) {
 
 // Saves chapter + page + percent + page count. The page restores exactly when the
 // layout did not change (same font, same orientation - checked by the page count);
+// Book progress: chapters differ in length, so the position inside the book is the
+// share of the text already read (the same number the site gets).
+double readerWorkPercent() {
+    if (g.rChapter >= g.rBook.chapters.size()) return 0;
+    double total = 0;
+    double before = 0;
+    for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
+        double length = g.rBook.chapters[i].textLength > 0 ? (double)g.rBook.chapters[i].textLength
+                                                           : 1.0;
+        total += length;
+        if (i < g.rChapter) before += length;
+    }
+    double current = g.rBook.chapters[g.rChapter].textLength > 0
+                         ? (double)g.rBook.chapters[g.rChapter].textLength
+                         : 1.0;
+    double percent = total > 0 ? (before + current * readerChapterPercent() / 100.0) / total * 100.0
+                               : 0.0;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    return percent;
+}
+
+struct SavedPosition {
+    std::string chapterId;
+    int page = 0;
+    double percent = -1;     // -1 when the file has the old three-field format
+    int totalPages = 0;      // 0 when unknown
+    long long updatedAt = 0; // epoch seconds of the last save (0 for old records)
+    int chapterIndex = 0;
+    int chapterCount = 0;
+    double bookPercent = -1;
+    std::string chapterTitle;
+    std::string workTitle;
+    std::string author;
+};
+
+// Tab-separated: id, chapterId, page, chapterPercent, totalPages, updatedAt,
+// chapterIndex, chapterCount, bookPercent, chapterTitle, workTitle, author.
+std::string positionField(const std::string &line, size_t index) {
+    size_t start = 0;
+    for (size_t i = 0; i < index; i++) {
+        start = line.find('\t', start);
+        if (start == std::string::npos) return "";
+        start++;
+    }
+    size_t end = line.find('\t', start);
+    return end == std::string::npos ? line.substr(start) : line.substr(start, end - start);
+}
+
+bool parsePositionLine(const std::string &line, std::string &workId, SavedPosition &saved) {
+    if (line.empty()) return false;
+    workId = positionField(line, 0);
+    if (workId.empty()) return false;
+    saved.chapterId = positionField(line, 1);
+    saved.page = std::atoi(positionField(line, 2).c_str());
+    std::string percent = positionField(line, 3);
+    saved.percent = percent.empty() ? -1 : std::atof(percent.c_str());
+    saved.totalPages = std::atoi(positionField(line, 4).c_str());
+    saved.updatedAt = std::atoll(positionField(line, 5).c_str());
+    saved.chapterIndex = std::atoi(positionField(line, 6).c_str());
+    saved.chapterCount = std::atoi(positionField(line, 7).c_str());
+    std::string book = positionField(line, 8);
+    saved.bookPercent = book.empty() ? -1 : std::atof(book.c_str());
+    saved.chapterTitle = positionField(line, 9);
+    saved.workTitle = positionField(line, 10);
+    saved.author = positionField(line, 11);
+    return true;
+}
+
+// Tabs would break the format; titles do not contain them in practice.
+std::string positionSafe(const std::string &value) {
+    std::string out = value;
+    for (size_t i = 0; i < out.size(); i++) {
+        if (out[i] == '\t' || out[i] == '\n') out[i] = ' ';
+    }
+    return out;
+}
+
 // the percent survives everything else and is what the site knows.
 void saveReadingPosition() {
     if (g.rBook.workId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
     std::string chapterId = g.rBook.chapters[g.rChapter].id;
-    char percent[32];
-    snprintf(percent, sizeof(percent), "%.2f", readerChapterPercent());
+    char chapterPercent[32];
+    snprintf(chapterPercent, sizeof(chapterPercent), "%.2f", readerChapterPercent());
+    char bookPercent[32];
+    snprintf(bookPercent, sizeof(bookPercent), "%.2f", readerWorkPercent());
 
     std::string data;
     std::string existing;
@@ -660,39 +743,45 @@ void saveReadingPosition() {
         }
     }
     data += g.rBook.workId + "\t" + chapterId + "\t" + std::to_string(g.rPage) + "\t" +
-            percent + "\t" + std::to_string(g.rPages.size()) + "\n";
+            chapterPercent + "\t" + std::to_string(g.rPages.size()) + "\t" +
+            std::to_string((long long)time(nullptr)) + "\t" + std::to_string(g.rChapter) + "\t" +
+            std::to_string(g.rBook.chapters.size()) + "\t" + bookPercent + "\t" +
+            positionSafe(g.rBook.chapters[g.rChapter].title) + "\t" +
+            positionSafe(g.rBook.title) + "\t" + positionSafe(g.rBook.author) + "\n";
     util::writeFile(g.cfg.readingPath(), data);
 }
-
-struct SavedPosition {
-    std::string chapterId;
-    int page = 0;
-    double percent = -1;   // -1 when the file has the old three-field format
-    int totalPages = 0;    // 0 when unknown
-};
 
 bool loadReadingPosition(const std::string &workId, SavedPosition &saved) {
     std::string data;
     if (!util::readFile(g.cfg.readingPath(), data)) return false;
     std::vector<std::string> lines = util::splitLines(data);
     for (size_t i = 0; i < lines.size(); i++) {
-        size_t t1 = lines[i].find('\t');
-        if (t1 == std::string::npos) continue;
-        if (lines[i].substr(0, t1) != workId) continue;
-        size_t t2 = lines[i].find('\t', t1 + 1);
-        if (t2 == std::string::npos) continue;
-        saved.chapterId = lines[i].substr(t1 + 1, t2 - t1 - 1);
-        size_t t3 = lines[i].find('\t', t2 + 1);
-        saved.page = std::atoi(
-            lines[i].substr(t2 + 1, t3 == std::string::npos ? std::string::npos : t3 - t2 - 1).c_str());
-        if (t3 == std::string::npos) return true;
-        size_t t4 = lines[i].find('\t', t3 + 1);
-        saved.percent = std::atof(
-            lines[i].substr(t3 + 1, t4 == std::string::npos ? std::string::npos : t4 - t3 - 1).c_str());
-        if (t4 != std::string::npos) saved.totalPages = std::atoi(lines[i].substr(t4 + 1).c_str());
+        std::string id;
+        SavedPosition parsed;
+        if (!parsePositionLine(lines[i], id, parsed)) continue;
+        if (id != workId) continue;
+        saved = parsed;
         return true;
     }
     return false;
+}
+
+// The book read most recently (newest updatedAt) - shown on the home screen.
+bool lastReadPosition(std::string &workId, SavedPosition &saved) {
+    std::string data;
+    if (!util::readFile(g.cfg.readingPath(), data)) return false;
+    std::vector<std::string> lines = util::splitLines(data);
+    long long newest = -1;
+    for (size_t i = 0; i < lines.size(); i++) {
+        std::string id;
+        SavedPosition parsed;
+        if (!parsePositionLine(lines[i], id, parsed)) continue;
+        if (parsed.updatedAt < newest) continue;
+        newest = parsed.updatedAt;
+        workId = id;
+        saved = parsed;
+    }
+    return newest >= 0 && !workId.empty();
 }
 
 // Wraps the chapter text for the current font/screen and splits it into pages.
@@ -734,20 +823,7 @@ void relayoutReader() {
 void reportReadingProgress() {
     if (g.rBook.sessionId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
     double chapterPercent = readerChapterPercent();
-
-    double total = 0;
-    double before = 0;
-    for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
-        double length = g.rBook.chapters[i].textLength > 0 ? (double)g.rBook.chapters[i].textLength
-                                                           : 1.0;
-        total += length;
-        if (i < g.rChapter) before += length;
-    }
-    double current = g.rBook.chapters[g.rChapter].textLength > 0
-                         ? (double)g.rBook.chapters[g.rChapter].textLength
-                         : 1.0;
-    double workPercent = total > 0 ? (before + current * chapterPercent / 100.0) / total * 100.0
-                                   : 0.0;
+    double workPercent = readerWorkPercent();
     if (g.ata.reportReadingProgress(g.rBook, g.rBook.chapters[g.rChapter].id, chapterPercent,
                                     workPercent)) {
         appDebug("reader: progress reported");
@@ -1184,6 +1260,76 @@ void onIdTyped(char *value) {
 
 // ---------------------------------------------------------------- screens
 
+// The home card: the book read most recently, resolved against the cached shelves so
+// the cover and the file state come from the library.
+bool buildLastWork(Work &work, SavedPosition &saved) {
+    std::string id;
+    if (!lastReadPosition(id, saved)) return false;
+    static const char *states[] = {"all", "reading", "finished", "saved", "disliked"};
+    for (size_t s = 0; s < sizeof(states) / sizeof(states[0]); s++) {
+        std::vector<Work> shelf;
+        g.ata.loadCachedLibrary(shelf, states[s]);
+        g.ata.applyDownloadMarks(shelf);
+        for (size_t i = 0; i < shelf.size(); i++) {
+            if (shelf[i].id == id) {
+                work = shelf[i];
+                return true;
+            }
+        }
+    }
+    if (saved.workTitle.empty()) return false;
+    work.id = id;
+    work.title = saved.workTitle;
+    work.author = saved.author;
+    return true;
+}
+
+// "Глава 4 из 11 · 27%" - only what is known.
+std::string homeProgressLabel(const SavedPosition &saved) {
+    std::string text;
+    if (saved.chapterCount > 0) {
+        text = "глава " + std::to_string(saved.chapterIndex + 1) + " из " +
+               std::to_string(saved.chapterCount);
+    }
+    if (saved.bookPercent >= 0) {
+        if (!text.empty()) text += "  ·  ";
+        text += std::to_string((int)(saved.bookPercent + 0.5)) + "%";
+    }
+    return text;
+}
+
+void drawContinueCard(int x, int y, int w, int h, const Work &work, const SavedPosition &saved) {
+    DrawRect(x, y, w, h, BLACK);
+    const int coverW = 60;
+    const int coverH = 80;
+    int coverY = y + (h - coverH) / 2;
+    ibitmap *cover = coverBitmap(work.id);
+    if (cover) {
+        StretchBitmap(x + 12, coverY, coverW, coverH, cover, 0);
+    } else {
+        DrawRect(x + 12, coverY, coverW, coverH, LGRAY);
+    }
+    int textX = x + 12 + coverW + 16;
+    int textW = w - (textX - x) - 24;
+    text(textX, y + 14, textW, 50, "Продолжить чтение", g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    std::string title = work.title.empty() ? ("Книга #" + work.id) : work.title;
+    text(textX, y + 58, textW, 46, title, g.fontText, BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
+    std::string progress = homeProgressLabel(saved);
+    if (!progress.empty()) {
+        text(textX, y + 100, textW, 38, progress, g.fontSmall, DGRAY,
+             ALIGN_LEFT | VALIGN_MIDDLE);
+    }
+    if (saved.bookPercent >= 0) {
+        int barY = y + h - 16;
+        int barW = w - 24;
+        DrawRect(x + 12, barY, barW, 8, LGRAY);
+        int fill = (int)(barW * saved.bookPercent / 100.0);
+        if (fill > 0) FillArea(x + 12, barY, fill, 8, BLACK);
+    }
+    addHit(x, y, w, h, A_CONTINUE);
+}
+
 void drawHome() {
     bool compact = g.height < 1400;
     int logoH = compact ? 150 : 200;
@@ -1193,7 +1339,12 @@ void drawHome() {
     int bh = compact ? 95 : 130;
     int gap = compact ? 14 : 26;
     int buttonsH = 4 * bh + 3 * gap;
-    int total = logoH + 12 + wordH + subH + 34 + buttonsH;
+    Work lastWork;
+    SavedPosition lastSaved;
+    bool hasLast = buildLastWork(lastWork, lastSaved);
+    int cardH = hasLast ? (compact ? 128 : 150) : 0;
+    int cardGap = hasLast ? 24 : 0;
+    int total = cardH + cardGap + logoH + 12 + wordH + subH + 34 + buttonsH;
     int y = BAR_H + (g.height - BAR_H - total) / 2;
     if (y < BAR_H + 12) y = BAR_H + 12;
 
@@ -1208,6 +1359,11 @@ void drawHome() {
     y += subH + 18;
     DrawLine(MARGIN, y, g.width - MARGIN, y, BLACK);
     y += 16 + gap;
+
+    if (hasLast) {
+        drawContinueCard(MARGIN, y, g.width - 2 * MARGIN, cardH, lastWork, lastSaved);
+        y += cardH + cardGap;
+    }
 
     int bw = g.width - 2 * MARGIN;
     button(MARGIN, y, bw, bh, "Моя библиотека", A_TO_LIBRARY, true);
@@ -1999,6 +2155,17 @@ void onTouch(int x, int y) {
         case A_SHELF_SAVED: switchShelf("saved"); break;
         case A_SHELF_DISLIKED: switchShelf("disliked"); break;
         case A_SHELF_DOWNLOADED: switchShelf("downloaded"); break;
+        case A_CONTINUE: {
+            Work work;
+            SavedPosition saved;
+            if (!buildLastWork(work, saved)) break;
+            if (work.downloaded()) {
+                openDownloadedBook(work);
+            } else {
+                openReader(work);
+            }
+            return;
+        }
         case A_TOGGLE_GRID:
             g.gridMode = !g.gridMode;
             g.cfg.libraryGrid = g.gridMode;

@@ -75,6 +75,8 @@ check "$APP_LOG" "SetPanelType(10)" "framebuffer offset is disabled for our canv
 check "$LOG" "bar_y=1610" "chapter strip is laid out at the bottom"
 check "$APP_LOG" "text 40,1616" "chapter strip is drawn at the bottom"
 check "$APP_LOG" "Вторая глава локального двойника" "the other chapter is drawn after the tap"
+check "$APP_LOG" "Продолжить чтение" "home shows the continue card"
+check "$APP_LOG" "глава 2 из 3" "the card shows the chapter and the book progress"
 check "$APP_LOG" "Настройки шрифта" "reader menu has the font settings item"
 check "$LOG" "font size: 42 pt" "font stepper works from the reader"
 # Leave the reader and open the book again: the exact page must come back.

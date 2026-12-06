@@ -54,3 +54,8 @@ shot 12-font-smaller
 touch 1100 1600
 shot 13-back-in-reader
 
+# menu -> "В библиотеку" -> "Назад" -> home, where the continue card is drawn
+touch 632 840
+touch 632 964
+touch 1000 1600
+shot 14-home-continue
