@@ -241,10 +241,17 @@ wsl -e bash /mnt/d/ProgLang/pocketbook/scripts/smoke_ui.sh          # прове
 строка заезжала под первую кнопку и что `CURLOPT_CAINFO` на прошивочном curl валит TLS
 (ошибка 77). Все баги исправлены.
 
-| Главный экран | Библиотека с обложками | Вход | Читалка |
-| --- | --- | --- | --- |
-| ![](docs/shots/home.jpg) | ![](docs/shots/library.jpg) | ![](docs/shots/login.jpg) | ![](docs/shots/reader.jpg) |
+| Главный экран | Библиотека списком |
+|---|---|
+| ![Главная](docs/shots/home.jpg) | ![Библиотека](docs/shots/library.jpg) |
 
+| Библиотека сеткой | Читалка (заголовок главы) |
+|---|---|
+| ![Сетка](docs/shots/library-grid.jpg) | ![Читалка](docs/shots/reader.jpg) |
+
+| Меню читалки с обложкой | Вход |
+|---|---|
+| ![Меню](docs/shots/reader-menu.jpg) | ![Вход](docs/shots/login.jpg) |
 | Читалка (с ридера) | Меню чтения | Библиотека | Главный экран |
 | --- | --- | --- | --- |
 | ![](docs/shots/reader.jpg) | ![](docs/shots/reader-menu.jpg) | ![](docs/shots/library.jpg) | ![](docs/shots/home.jpg) |
