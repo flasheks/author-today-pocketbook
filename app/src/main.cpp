@@ -1419,8 +1419,10 @@ void drawLibrary() {
             addHit(coverX, y, gridCoverW, gridCoverH, A_WORK_BASE + index);
             text(x, y + gridCoverH + 6, cellW, 76, w.title, g.fontSmall, BLACK,
                  ALIGN_CENTER | VALIGN_TOP);
-            int buttonW = 150;
-            button(x + (cellW - buttonW) / 2, y + gridCoverH + 84, buttonW, 52,
+            // The cover and the title open the book; only the download stays a button.
+            addHit(x, y, cellW, gridCoverH + 86, A_WORK_BASE + index);
+            const int buttonW = 170;
+            button(x + (cellW - buttonW) / 2, y + gridCoverH + 88, buttonW, 52,
                    w.downloaded() ? "Скачано" : "Скачать", A_DOWNLOAD_BASE + index, false,
                    g.fontSmall);
         }
@@ -1453,10 +1455,11 @@ void drawLibrary() {
                 text(textX, y + 138, textW, 40, "есть в памяти ридера", g.fontSmall, DGRAY,
                      ALIGN_LEFT | VALIGN_MIDDLE);
             }
-            button(buttonX, y + 18, buttonW, buttonH, "Читать", A_WORK_BASE + index, true,
+            // Cover and title open the book (with the reader choice when downloaded).
+            addHit(MARGIN, y, buttonX - 16 - MARGIN, rowH, A_WORK_BASE + index);
+            button(buttonX, y + (rowH - buttonH) / 2, buttonW, buttonH,
+                   w.downloaded() ? "Скачано" : "Скачать", A_DOWNLOAD_BASE + index, false,
                    g.fontSmall);
-            button(buttonX, y + 110, buttonW, buttonH, w.downloaded() ? "Скачано" : "Скачать",
-                   A_DOWNLOAD_BASE + index, false, g.fontSmall);
             DrawLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
             y += rowH;
         }

@@ -17,5 +17,5 @@ touch 400 1600
 shot 04-library
 
 # first row: download from the fake /work/download and offer to open
-touch 1120 440
+touch 1120 395
 shot 05-after-download

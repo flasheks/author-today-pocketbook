@@ -4,5 +4,5 @@
 shot 01-home
 touch 600 855
 shot 02-library
-touch 1120 650
+touch 1120 605
 shot 03-after-download-attempt
