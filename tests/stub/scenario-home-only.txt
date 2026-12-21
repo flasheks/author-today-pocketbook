@@ -1,0 +1,2 @@
+# Just the home screen with the continue card.
+shot 01-home-with-card
