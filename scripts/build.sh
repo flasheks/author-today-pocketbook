@@ -22,6 +22,7 @@ mkdir -p "$OUTDIR"
 DEFS=()
 if [ -n "${BASE_URL:-}" ]; then
     DEFS+=("-DATA_BASE_URL=\"$BASE_URL\"")
+    DEFS+=("-DAT_UPDATE_MANIFEST_URL=\"$BASE_URL/update/latest.json\"")
     OUT="${OUT:-$OUTDIR/author.today.lab.app}"
 else
     OUT="${OUT:-$OUTDIR/author.today.app}"
@@ -55,6 +56,9 @@ if [ "${PORTABLE:-0}" = "1" ]; then
 fi
 
 echo ">> $CXX ${#SRC[@]} files -> $OUT"
+if [ -n "${AT_PUBKEY_HEADER:-}" ]; then
+    DEFS+=("-DAT_PUBKEY_HEADER=\"$AT_PUBKEY_HEADER\"")
+fi
 echo ">> defines: -DPLATFORM_FC ${DEFS[*]:-}  STATIC_DEPS=${STATIC_DEPS:-0} PORTABLE=${PORTABLE:-0}"
 "$CXX" -std=c++14 -O2 -g -DPLATFORM_FC -fsigned-char "${DEFS[@]}" "${EXTRA_CXX[@]}" \
     -Wall -Wextra -Wno-unused-parameter \

@@ -75,6 +75,7 @@ void Config::load() {
         else if (key == "libraryBase") libraryBase = value;
         else if (key == "libraryGrid") libraryGrid = (value == "1" || value == "true");
         else if (key == "localReader") localReader = value;
+        else if (key == "lastUpdateCheck") lastUpdateCheck = value;
         else if (key == "readerFontFace") readerFontFace = value;
         else if (key == "readerFontSize") readerFontSize = atoi(value.c_str());
         else if (key == "readerLineSpacing") readerLineSpacing = atoi(value.c_str());
@@ -93,6 +94,7 @@ void Config::save() const {
     data += "libraryBase=" + libraryBase + "\n";
     data += "libraryGrid=" + std::string(libraryGrid ? "1" : "0") + "\n";
     data += "localReader=" + localReader + "\n";
+    data += "lastUpdateCheck=" + lastUpdateCheck + "\n";
     data += "readerFontFace=" + readerFontFace + "\n";
     data += "readerFontSize=" + std::to_string(readerFontSize) + "\n";
     data += "readerLineSpacing=" + std::to_string(readerLineSpacing) + "\n";

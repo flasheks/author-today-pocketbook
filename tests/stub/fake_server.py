@@ -215,6 +215,25 @@ class Handler(BaseHTTPRequestHandler):
         elif path.startswith("/cover/"):
             # A tiny valid JPEG: the app only checks the magic bytes and caches the file.
             self._send(200, COVER_JPEG, "image/jpeg")
+        elif path.startswith("/update/"):
+            # Over-the-air update files (manifest, binary, signature) from a local dir.
+            folder = os.environ.get("FAKE_UPDATE_DIR", "")
+            name = path[len("/update/"):]
+            if not folder or "/" in name or ".." in name:
+                self._send(404, "not found", "text/plain; charset=utf-8")
+            else:
+                target = os.path.join(folder, name)
+                if not os.path.exists(target):
+                    self._send(404, "not found", "text/plain; charset=utf-8")
+                else:
+                    with open(target, "rb") as handle:
+                        payload = handle.read()
+                    if os.environ.get("FAKE_UPDATE_TAMPER") == "sig" and name.endswith(".sig") \
+                            and payload:
+                        payload = bytes([payload[0] ^ 0xFF]) + payload[1:]
+                    kind = ("application/json; charset=utf-8" if name.endswith(".json")
+                            else "application/octet-stream")
+                    self._send(200, payload, kind)
         elif path == "/work/download":
             if not self._authorised():
                 # The real site answers with a page instead of a file for anonymous users.

@@ -15,8 +15,8 @@ g++ -std=c++14 -O1 -g -Wall -Wextra -Wno-unused-parameter \
     -I"$ROOT/app/src" -I"$ARCHINC" \
     "$ROOT/tests/test_offline.cpp" \
     "$ROOT/app/src/ata.cpp" "$ROOT/app/src/http.cpp" \
-    "$ROOT/app/src/util.cpp" "$ROOT/app/src/config.cpp" "$ROOT/app/src/reader.cpp" "$ROOT/app/src/fb2.cpp" \
-    -o "$OUT" -l:libcurl.so.4 -lz
+    "$ROOT/app/src/util.cpp" "$ROOT/app/src/config.cpp" "$ROOT/app/src/reader.cpp" "$ROOT/app/src/fb2.cpp" "$ROOT/app/src/update.cpp" \
+    -o "$OUT" -l:libcurl.so.4 -lz -lcrypto
 # A zipped FB2 (the site returns a ZIP): the test reads it via AT_FB2_ZIP.
 ZIPDIR="$(mktemp -d)"
 cp "$ROOT/tests/fixtures/book.fb2" "$ZIPDIR/"
@@ -28,4 +28,9 @@ with zipfile.ZipFile(os.path.join(base, "book.fb2.zip"), "w", zipfile.ZIP_DEFLAT
 PY
 export AT_FB2_ZIP="$ZIPDIR/book.fb2.zip"
 export AT_FB2_PLAIN="$ROOT/tests/fixtures/book.fb2"
+export AT_TEST_PRIVKEY="$ROOT/tests/fixtures/test-release-private.pem"
+export AT_TEST_PUBKEY="$ROOT/tests/fixtures/test-release-public.pem"
+export AT_TEST_SIG="$ROOT/tests/fixtures/update-payload.sig"
+export AT_TEST_PAYLOAD="$ROOT/tests/fixtures/update-payload.txt"
+export AT_TEST_APP="$ROOT/build/author.today.lab.app"
 "$OUT"

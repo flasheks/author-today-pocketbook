@@ -24,6 +24,13 @@
 #include "paging.h"
 #include "reader.h"
 #include "util.h"
+#include "http.h"
+#ifdef AT_PUBKEY_HEADER
+#include AT_PUBKEY_HEADER
+#else
+#include "release_key.h"
+#endif
+#include "update.h"
 
 namespace {
 
@@ -62,6 +69,7 @@ enum Action {
     A_SHELF_DOWNLOADED,
     A_TOGGLE_GRID,
     A_CONTINUE,
+    A_CHECK_UPDATE,
     A_TOGGLE_FORMAT,
     A_LOGOUT,
     A_READ_PREV,
@@ -147,6 +155,7 @@ struct AppState {
     ifont *fontSmall = nullptr;
 
     // Home card resolved against the site: another device may be further in another book.
+    Http updateHttp;                  // GitHub requests (updates), separate cookie handle
     bool homeSiteCardValid = false;
     Work homeSiteWork;
     SavedPosition homeSiteSaved;
@@ -166,7 +175,7 @@ struct AppState {
 
 AppState g;
 char g_editBuffer[256];
-const char *kVersion = "1.1";
+const char *kVersion = "1.2";
 
 const int MARGIN = 40;
 // A system-style strip on every screen: clock on the left, the shade arrow on the
@@ -180,6 +189,7 @@ void ensureCoversForPage();
 ibitmap *coverBitmap(const std::string &id);
 void onLinkLocalBookTimer();
 void onHomeSyncTimer();
+void onUpdateCheckTimer();
 void openLocalBook(const Work &work);
 void openDownloadedBook(const Work &work);
 void applyReaderStyleChange();
@@ -556,6 +566,7 @@ void syncLibrary() {
         refresh();
         // The site has just answered: refresh the home card from it as well.
         SetWeakTimer("home_sync", onHomeSyncTimer, 250);
+        SetWeakTimer("update_check", onUpdateCheckTimer, 250);
         return;
     }
     if (!works.empty()) g.screen = SC_LIBRARY;
@@ -2174,6 +2185,153 @@ void drawReaderStatus() {
     button(MARGIN, y + 10, g.width - 2 * MARGIN, 110, "Назад", A_MENU_BACK, false);
 }
 
+// ---------------------------------------------------------------- OTA updates
+
+std::string todayStamp() {
+    time_t now = time(nullptr);
+    struct tm tmv;
+    localtime_r(&now, &tmv);
+    char buf[16];
+    strftime(buf, sizeof(buf), "%Y-%m-%d", &tmv);
+    return buf;
+}
+
+// The app lives in <root>/applications/author.today.app; the state dir is
+// <root>/system/author.today, so the root is easy to derive.
+std::string appsDir() {
+    std::string root = g.cfg.home;
+    const std::string tail = "/system/author.today";
+    if (root.size() > tail.size() &&
+        root.compare(root.size() - tail.size(), tail.size(), tail) == 0) {
+        root = root.substr(0, root.size() - tail.size());
+    }
+    return root + "/applications";
+}
+
+void applyUpdate(const UpdateInfo &info) {
+    const std::string dir = appsDir();
+    const std::string appPath = dir + "/author.today.app";
+    const std::string newPath = appPath + ".new";
+    const std::string bakPath = appPath + ".bak";
+    const std::string manifestUrl = update::manifestUrl();
+    const std::string appUrl = update::resolveUrl(manifestUrl, info.url);
+    const std::string sigUrl = update::resolveUrl(manifestUrl, info.sigUrl);
+    util::makeDirs(dir);
+
+    showBusy("Обновление", "Скачиваем версию " + info.version + "…");
+    ProgressFn progress = [](long long done, long long total) {
+        if (total > 0) updateProgress((int)(done * 100 / total));
+    };
+    HttpResult dl = g.updateHttp.download(appUrl, newPath, progress, 180);
+
+    auto fail = [&](const std::string &reason) {
+        std::remove(newPath.c_str());
+        appLog("update failed: " + reason);
+        refresh();
+        Message(ICON_ERROR, "Обновление", ("Обновление не установлено: " + reason).c_str(), 9000);
+    };
+    if (!dl.ok()) {
+        fail(dl.error.empty() ? ("HTTP " + std::to_string(dl.status)) : dl.error);
+        return;
+    }
+
+    std::string data;
+    if (!util::readFile(newPath, data) || data.empty()) {
+        fail("файл не сохранился");
+        return;
+    }
+    if (!update::looksLikeArmApp(data)) {
+        fail("файл повреждён (не ARM-приложение)");
+        return;
+    }
+    if (info.size > 0 && (long long)data.size() != info.size) {
+        fail("размер файла не совпадает с манифестом");
+        return;
+    }
+    if (update::sha256Hex(data) != info.sha256) {
+        fail("контрольная сумма не совпадает");
+        return;
+    }
+
+    showBusy("Обновление", "Проверяем подпись…");
+    HttpResult sig = g.updateHttp.get(sigUrl, 25);
+    if (!sig.ok()) {
+        fail("подпись не скачалась");
+        return;
+    }
+    if (!update::verifySignature(data, sig.body, update::kReleasePublicKeyPem)) {
+        fail("подпись неверна");
+        return;
+    }
+
+    // Keep the previous binary for a manual rollback, then swap atomically by rename.
+    if (util::fileExists(appPath)) {
+        std::string current;
+        if (util::readFile(appPath, current)) util::writeFile(bakPath, current);
+    }
+    if (std::rename(newPath.c_str(), appPath.c_str()) != 0) {
+        fail("не удалось заменить приложение");
+        return;
+    }
+    appLog("update: installed " + info.version);
+    refresh();
+    Message(ICON_INFORMATION, "Обновление",
+            ("Версия " + info.version + " установлена.\nЗакройте и откройте приложение.").c_str(),
+            9000);
+}
+
+// interactive=true: from the Settings button (reports "no updates" and errors);
+// interactive=false: the once-a-day check at start-up (silent when nothing is new).
+void runUpdateCheck(bool interactive) {
+    bool network = interactive ? ensureNetwork(true) : ensureNetwork(false);
+    if (!network) {
+        if (interactive) Message(ICON_WARNING, "Обновление", "Нет подключения к сети", 4000);
+        return;
+    }
+    if (interactive) showBusy("Обновление", "Проверяем обновления…");
+    HttpResult res = g.updateHttp.get(update::manifestUrl(), 25);
+    g.cfg.lastUpdateCheck = todayStamp();  // checked today either way
+    g.cfg.save();
+
+    UpdateInfo info;
+    std::string err;
+    if (!res.ok() || !update::parseManifest(res.body, info, err)) {
+        std::string reason = res.ok() ? err
+                                      : (res.error.empty() ? ("HTTP " + std::to_string(res.status))
+                                                           : res.error);
+        appDebug("update: manifest failed: " + reason);
+        if (interactive) {
+            refresh();
+            Message(ICON_WARNING, "Обновление",
+                    ("Не удалось проверить обновления: " + reason).c_str(), 7000);
+        }
+        return;
+    }
+    if (!update::versionNewer(info.version, kVersion)) {
+        appDebug("update: up to date (" + std::string(kVersion) + ")");
+        if (interactive) {
+            refresh();
+            Message(ICON_INFORMATION, "Обновление",
+                    ("У вас последняя версия (" + std::string(kVersion) + ")").c_str(), 4000);
+        }
+        return;
+    }
+    refresh();
+    std::string question =
+        "Доступна версия " + info.version + " (у вас " + kVersion + ").";
+    if (!info.notes.empty()) question += "\n\n" + info.notes;
+    int choice = DialogSynchro(ICON_QUESTION, "Обновление", question.c_str(), "Обновить", "Позже",
+                               nullptr);
+    if (choice == 1) applyUpdate(info);
+}
+
+void onUpdateCheckTimer() {
+    ClearTimer(onUpdateCheckTimer);
+    if (g.cfg.lastUpdateCheck == todayStamp()) return;
+    if (!ensureNetwork(false)) return;
+    runUpdateCheck(false);
+}
+
 void drawSettings() {
     header("Настройки", "");
     int y = 176;
@@ -2188,7 +2346,7 @@ void drawSettings() {
          std::to_string(g.cfg.readerFontSize) + " pt", g.fontText, BLACK,
          ALIGN_CENTER | VALIGN_MIDDLE);
     button(g.width - MARGIN - stepperW, y, stepperW, 100, "+", A_FONT_PLUS, false);
-    y += 130;
+    y += 116;
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Межстрочный интервал", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
@@ -2199,7 +2357,7 @@ void drawSettings() {
     text(MARGIN + stepperW, y, g.width - 2 * MARGIN - 2 * stepperW, 100, spacing, g.fontText,
          BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
     button(g.width - MARGIN - stepperW, y, stepperW, 100, "+", A_LINE_PLUS, false);
-    y += 130;
+    y += 116;
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Шрифт", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
@@ -2207,7 +2365,7 @@ void drawSettings() {
     std::string face = g.cfg.readerFontFace.empty() ? std::string("по умолчанию")
                                                     : g.cfg.readerFontFace;
     button(MARGIN, y, g.width - 2 * MARGIN, 100, "Шрифт: " + face, A_FONT_PICK, false);
-    y += 130;
+    y += 116;
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Формат скачивания", g.fontSmall, DGRAY,
          ALIGN_LEFT | VALIGN_MIDDLE);
@@ -2215,8 +2373,14 @@ void drawSettings() {
     bool fb2 = g.cfg.format == "fb2";
     button(MARGIN, y, 300, 100, "FB2", A_TOGGLE_FORMAT, fb2);
     button(MARGIN + 320, y, 300, 100, "EPUB", A_TOGGLE_FORMAT, !fb2);
-    y += 130;
+    y += 116;
 
+    text(MARGIN, y, g.width - 2 * MARGIN, 60, "Обновления", g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    y += 60;
+    button(MARGIN, y, g.width - 2 * MARGIN, 100, "Проверить обновления (версия " + std::string(kVersion) + ")",
+           A_CHECK_UPDATE, false);
+    y += 116;
 
     text(MARGIN, y, g.width - 2 * MARGIN, 60, "Папка для книг: " + g.cfg.books, g.fontSmall,
          DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
@@ -2226,11 +2390,7 @@ void drawSettings() {
     y += 70;
     button(MARGIN, y, g.width - 2 * MARGIN, 100, "Выйти из аккаунта (сбросить cookies)", A_LOGOUT,
            false);
-    y += 120;
-    text(MARGIN, y, g.width - 2 * MARGIN, 140,
-         "Скачиваются только книги, доступные вашему аккаунту. Пароль не хранится: остаются "
-         "только cookies сессии.",
-         g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_TOP);
+    y += 110;
     footerBack();
 }
 
@@ -2460,6 +2620,9 @@ void onTouch(int x, int y) {
         case A_SHELF_SAVED: switchShelf("saved"); break;
         case A_SHELF_DISLIKED: switchShelf("disliked"); break;
         case A_SHELF_DOWNLOADED: switchShelf("downloaded"); break;
+        case A_CHECK_UPDATE:
+            runUpdateCheck(true);
+            return;
         case A_CONTINUE: {
             Work work;
             SavedPosition saved;
@@ -2571,7 +2734,9 @@ int handler(int type, int par1, int par2) {
             g.initialized = true;
             g.debug = getenv("AT_DEBUG") != nullptr || util::fileExists(g.cfg.home + "/debug");
             g.gridMode = g.cfg.libraryGrid;
+            g.updateHttp.configure(g.cfg.cookiesPath(), "");
             SetWeakTimer("home_sync", onHomeSyncTimer, 1200);
+            SetWeakTimer("update_check", onUpdateCheckTimer, 3000);
             {
                 std::string logoPath = g.cfg.home + "/logo.png";
                 if (!util::fileExists(logoPath)) {

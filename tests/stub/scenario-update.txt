@@ -1,0 +1,4 @@
+# Start-up: the daily update check finds version 1.3 and (auto-confirmed in the stub)
+# downloads, verifies and replaces the app.
+shot 01-home
+shot 02-after-update

@@ -4,9 +4,13 @@
 #include <cstdlib>
 #include <string>
 
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+
 #include "../app/src/ata.h"
 #include "../app/src/config.h"
 #include "../app/src/fb2.h"
+#include "../app/src/update.h"
 #include "../app/src/reader.h"
 #include "../app/src/paging.h"
 #include "../app/src/util.h"
@@ -467,6 +471,90 @@ int main() {
         check(reader::mapChapter(local, 2, site) == 1, "unknown chapter falls back proportionally");
         check(reader::mapChapter(local, 0, std::vector<ReaderChapter>()) == 0,
               "empty site list maps to the first chapter");
+    }
+
+
+    // ---- OTA update helpers ---------------------------------------------------
+    {
+        const std::string manifest =
+            "{\"version\":\"1.3\",\"url\":\"author.today.app\","
+            "\"sig\":\"author.today.app.sig\",\"sha256\":\"AABBCC\","
+            "\"size\":1234567,\"notes\":\"Строка 1\\nСтрока 2 \\\"в кавычках\\\"\"}";
+        UpdateInfo info;
+        std::string updateErr;
+        bool parsed = update::parseManifest(manifest, info, updateErr);
+        check(parsed, "manifest parsed", updateErr);
+        check(info.version == "1.3", "manifest version", info.version);
+        check(info.url == "author.today.app", "manifest url", info.url);
+        check(info.sigUrl == "author.today.app.sig", "manifest sig url", info.sigUrl);
+        check(info.sha256 == "aabbcc", "manifest sha lowercase", info.sha256);
+        check(info.size == 1234567, "manifest size", std::to_string(info.size));
+        check(info.notes.find("Строка 1\nСтрока 2 \"в кавычках\"") != std::string::npos,
+              "manifest notes unescaped", info.notes);
+        UpdateInfo broken;
+        check(!update::parseManifest("{\"url\":\"x\"}", broken, updateErr),
+              "manifest without version rejected");
+
+        check(update::versionNewer("1.2", "1.1"), "1.2 is newer than 1.1");
+        check(!update::versionNewer("1.1", "1.2"), "1.1 is not newer than 1.2");
+        check(!update::versionNewer("1.2", "1.2"), "same version is not newer");
+        check(update::versionNewer("1.10", "1.9"), "1.10 is newer than 1.9");
+        check(update::versionNewer("2.0", "1.99"), "2.0 is newer than 1.99");
+        check(update::versionNewer("1.2.1", "1.2"), "1.2.1 is newer than 1.2");
+
+        const std::string base =
+            "https://github.com/flasheks/author-today-pocketbook/"
+            "releases/latest/download/latest.json";
+        check(update::resolveUrl(base, "author.today.app") ==
+                  "https://github.com/flasheks/author-today-pocketbook/releases/latest/download/"
+                  "author.today.app",
+              "relative url resolved next to the manifest");
+        check(update::resolveUrl(base, "https://example.com/a.app") ==
+                  "https://example.com/a.app",
+              "absolute url kept");
+        check(update::resolveUrl(base, "/raw/x") == "https://github.com/raw/x",
+              "root-relative url resolved");
+
+        check(update::sha256Hex("abc") ==
+                  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+              "sha256 of abc", update::sha256Hex("abc"));
+
+        // Signature check with the test RSA key (fixtures signed with openssl dgst).
+        const char *pubPath = getenv("AT_TEST_PUBKEY");
+        const char *sigPath = getenv("AT_TEST_SIG");
+        const char *payloadPath = getenv("AT_TEST_PAYLOAD");
+        std::string publicPem;
+        std::string signature;
+        std::string payload;
+        bool fixturesLoaded = pubPath && sigPath && payloadPath &&
+                              util::readFile(pubPath, publicPem) &&
+                              util::readFile(sigPath, signature) &&
+                              util::readFile(payloadPath, payload);
+        if (fixturesLoaded) {
+            // readFile is binary-safe; strip a trailing newline if an editor added one
+            while (!payload.empty() && payload[payload.size() - 1] == '\n') {
+                payload.erase(payload.size() - 1);
+            }
+        }
+        check(fixturesLoaded, "signature fixtures loaded");
+        if (fixturesLoaded) {
+            check(update::verifySignature(payload, signature, publicPem),
+                  "valid signature accepted");
+            check(!update::verifySignature(payload + "!", signature, publicPem),
+                  "tampered payload rejected");
+            check(!update::verifySignature(payload, signature, ""),
+                  "missing key rejected");
+            check(!update::verifySignature(payload, "garbage", publicPem),
+                  "garbage signature rejected");
+        }
+
+        check(!update::looksLikeArmApp("not an executable"),
+              "text is not an ARM app");
+        const char *appPath = getenv("AT_TEST_APP");
+        std::string appBytes;
+        if (appPath && util::readFile(appPath, appBytes)) {
+            check(update::looksLikeArmApp(appBytes), "built app looks like an ARM ELF");
+        }
     }
 
     printf("\n%s (%d failure(s))\n", failures == 0 ? "ALL OFFLINE TESTS PASSED" : "OFFLINE TESTS FAILED",
