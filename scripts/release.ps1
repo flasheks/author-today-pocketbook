@@ -1,7 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Version,
     [string]$Notes = "",
-    [string]$KeyPath = "C:\Users\usr\.author-today-release\release-private.pem",
+    [string]$KeyPath = "",
     [switch]$SkipPush
 )
 
@@ -20,6 +20,13 @@ $repo = "flasheks/author-today-pocketbook"
 $outDir = Join-Path $root "build\release"
 if (Test-Path $outDir) { Remove-Item $outDir -Recurse -Force }
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+
+if (-not $KeyPath) {
+    # Prefer the copy kept inside the project (keys/, ignored by git).
+    $local = Join-Path $root "keys\release-private.pem"
+    $profile = "C:\Users\usr\.author-today-release\release-private.pem"
+    $KeyPath = if (Test-Path $local) { $local } else { $profile }
+}
 
 if (-not (Test-Path $KeyPath)) {
     throw "release key not found: $KeyPath (it is kept outside the repository)"

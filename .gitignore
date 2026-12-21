@@ -22,3 +22,6 @@ sdk/
 # user photos / scratch captures
 /screen/
 build/shots/device-*.png
+
+# release signing key - never commit
+/keys/
