@@ -197,7 +197,7 @@ int scaledReaderFontSize(int base) {
     return size < floorSize ? floorSize : size;
 }
 char g_editBuffer[256];
-const char *kVersion = "1.5";
+const char *kVersion = "1.6_b1";
 
 const int MARGIN = 40;
 // A system-style strip on every screen: clock on the left, the shade arrow on the

@@ -127,6 +127,17 @@ bool parseManifest(const std::string &json, UpdateInfo &info, std::string &err) 
     return true;
 }
 
+namespace {
+// Compares the text between a number and the next dot: "" is a final release and wins
+// over any prerelease suffix; otherwise plain string order ("b1" < "b2").
+int compareSuffix(const std::string &a, const std::string &b) {
+    if (a == b) return 0;
+    if (a.empty()) return 1;
+    if (b.empty()) return -1;
+    return a < b ? -1 : 1;
+}
+}  // namespace
+
 bool versionNewer(const std::string &remote, const std::string &current) {
     size_t r = 0;
     size_t c = 0;
@@ -142,8 +153,15 @@ bool versionNewer(const std::string &remote, const std::string &current) {
             c++;
         }
         if (rv != cv) return rv > cv;
+        // Suffixes like "_b1" belong to this number, up to the next dot.
+        size_t rs = r;
         while (r < remote.size() && remote[r] != '.') r++;
+        std::string rSuffix = remote.substr(rs, r - rs);
+        size_t cs = c;
         while (c < current.size() && current[c] != '.') c++;
+        std::string cSuffix = current.substr(cs, c - cs);
+        int cmp = compareSuffix(rSuffix, cSuffix);
+        if (cmp != 0) return cmp > 0;
         if (r < remote.size()) r++;
         if (c < current.size()) c++;
     }
