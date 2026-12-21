@@ -147,6 +147,9 @@ struct AppState {
     int editTarget = 0;
     int width = 0;
     int height = 0;
+    int realW = 1264;                    // physical screen (ScreenWidth/ScreenHeight)
+    int realH = 1680;
+    int uiScale = 100;                   // real pixels per 100 layout units
     bool initialized = false;
     std::vector<Hit> hits;
     ifont *fontTitle = nullptr;
@@ -174,8 +177,26 @@ struct AppState {
 };
 
 AppState g;
+
+// Layout units -> real pixels. The layout is written for the Era (1264x1680); on a
+// 6" screen (758x1024) the scale is 60 and the same layout is drawn 0.6x.
+int px(int v) { return (v * g.uiScale + 50) / 100; }
+
+// Font sizes follow the scale, but not below 66% of the Era size (legibility on 6").
+int scaledFontSize(int base) {
+    int size = px(base);
+    int floorSize = base * 66 / 100;
+    return size < floorSize ? floorSize : size;
+}
+
+// The reading text keeps at least 80% of the Era size: 44 pt -> 35 px on a 6" screen.
+int scaledReaderFontSize(int base) {
+    int size = px(base);
+    int floorSize = base * 80 / 100;
+    return size < floorSize ? floorSize : size;
+}
 char g_editBuffer[256];
-const char *kVersion = "1.3";
+const char *kVersion = "1.4";
 
 const int MARGIN = 40;
 // A system-style strip on every screen: clock on the left, the shade arrow on the
@@ -231,9 +252,10 @@ ifont *openReaderFontBold() {
     if (size < 28 || size > 80) size = 44;
     int spacing = g.cfg.readerLineSpacing;
     if (spacing < 100 || spacing > 200) spacing = 120;
-    const int lineHeight = (size * spacing + 50) / 100;
-    ifont *font = OpenFontEx(DEFAULTFONTB, size, lineHeight, 1);
-    if (!font) font = OpenFont(DEFAULTFONTB, size, 1);
+    const int realSize = scaledReaderFontSize(size);
+    const int lineHeight = (realSize * spacing + 50) / 100;
+    ifont *font = OpenFontEx(DEFAULTFONTB, realSize, lineHeight, 1);
+    if (!font) font = OpenFont(DEFAULTFONTB, realSize, 1);
     return font ? font : openReaderFont();
 }
 
@@ -242,12 +264,13 @@ ifont *openReaderFont() {
     if (size < 28 || size > 80) size = 44;
     int spacing = g.cfg.readerLineSpacing;
     if (spacing < 100 || spacing > 200) spacing = 120;
-    const int lineHeight = (size * spacing + 50) / 100;  // spacing is a percentage
+    const int realSize = scaledReaderFontSize(size);
+    const int lineHeight = (realSize * spacing + 50) / 100;  // spacing is a percentage
     const char *face = g.cfg.readerFontFace.empty() ? DEFAULTFONT : g.cfg.readerFontFace.c_str();
-    ifont *font = OpenFontEx(face, size, lineHeight, 1);
-    if (!font && face != DEFAULTFONT) font = OpenFontEx(DEFAULTFONT, size, lineHeight, 1);
-    if (!font) font = OpenFont(face, size, 1);
-    if (!font) font = OpenFont(DEFAULTFONT, size, 1);
+    ifont *font = OpenFontEx(face, realSize, lineHeight, 1);
+    if (!font && face != DEFAULTFONT) font = OpenFontEx(DEFAULTFONT, realSize, lineHeight, 1);
+    if (!font) font = OpenFont(face, realSize, 1);
+    if (!font) font = OpenFont(DEFAULTFONT, realSize, 1);
     return font;
 }
 
@@ -269,6 +292,35 @@ void onReaderFontSelected(char *fontr, char *fontb, char *fonti, char *fontbi) {
 
 // ---------------------------------------------------------------- primitives
 
+// Raw (real-pixel) text: used by the reader, whose metrics are measured in pixels.
+void textRaw(int x, int y, int w, int h, const std::string &s, ifont *font, int color,
+             int flags) {
+    if (!font || s.empty()) return;
+    SetFont(font, color);
+    DrawTextRect(x, y, w, h, const_cast<char *>(s.c_str()), flags);
+}
+
+// Scaled drawing primitives: coordinates are layout units, endpoints are scaled so
+// adjacent rectangles never leave a one-pixel gap.
+void fxRect(int x, int y, int w, int h, int color) {
+    int x0 = px(x), y0 = px(y), x1 = px(x + w), y1 = px(y + h);
+    DrawRect(x0, y0, x1 - x0, y1 - y0, color);
+}
+
+void fxFill(int x, int y, int w, int h, int color) {
+    int x0 = px(x), y0 = px(y), x1 = px(x + w), y1 = px(y + h);
+    FillArea(x0, y0, x1 - x0, y1 - y0, color);
+}
+
+void fxLine(int x0, int y0, int x1, int y1, int color) {
+    DrawLine(px(x0), px(y0), px(x1), px(y1), color);
+}
+
+void fxStretch(int x, int y, int w, int h, const ibitmap *bmp, int flags) {
+    int x0 = px(x), y0 = px(y), x1 = px(x + w), y1 = px(y + h);
+    StretchBitmap(x0, y0, x1 - x0, y1 - y0, bmp, flags);
+}
+
 void addHit(int x, int y, int w, int h, int action) {
     Hit hit;
     hit.rect.x = x;
@@ -288,15 +340,14 @@ int hitTest(int x, int y) {
 }
 
 void text(int x, int y, int w, int h, const std::string &s, ifont *font, int color, int flags) {
-    if (!font || s.empty()) return;
-    SetFont(font, color);
-    DrawTextRect(x, y, w, h, const_cast<char *>(s.c_str()), flags);
+    int x0 = px(x), y0 = px(y), x1 = px(x + w), y1 = px(y + h);
+    textRaw(x0, y0, x1 - x0, y1 - y0, s, font, color, flags);
 }
 
 void button(int x, int y, int w, int h, const std::string &label, int action, bool filled,
             ifont *forcedFont = nullptr) {
-    DrawRect(x, y, w, h, BLACK);
-    if (filled) FillArea(x + 3, y + 3, w - 6, h - 6, BLACK);
+    fxRect(x, y, w, h, BLACK);
+    if (filled) fxFill(x + 3, y + 3, w - 6, h - 6, BLACK);
     ifont *font = forcedFont ? forcedFont : g.fontText;
     if (!forcedFont && font) {
         SetFont(font, BLACK);
@@ -319,11 +370,11 @@ void drawStatusBar() {
     int cx = g.width - MARGIN - 40;
     int cy = BAR_H / 2 - 6;
     for (int i = 0; i < 13; i++) {
-        DrawLine(cx - 13 + i, cy + i, cx + 13 - i, cy + i, BLACK);
+        fxLine(cx - 13 + i, cy + i, cx + 13 - i, cy + i, BLACK);
     }
     addHit(g.width - MARGIN - 100, 0, 140, BAR_H, A_SYSTEM_PANEL);
     addHit(0, 0, g.width, BAR_H, A_BAR);  // the rest of the strip is inert
-    DrawLine(0, BAR_H - 1, g.width, BAR_H - 1, LGRAY);
+    fxLine(0, BAR_H - 1, g.width, BAR_H - 1, LGRAY);
 }
 
 void header(const std::string &title, const std::string &right) {
@@ -333,7 +384,7 @@ void header(const std::string &title, const std::string &right) {
         text(MARGIN, BAR_H + 8, g.width - 2 * MARGIN, 80, right, g.fontSmall, DGRAY,
              ALIGN_RIGHT | VALIGN_MIDDLE);
     }
-    DrawLine(MARGIN, BAR_H + 96, g.width - MARGIN, BAR_H + 96, BLACK);
+    fxLine(MARGIN, BAR_H + 96, g.width - MARGIN, BAR_H + 96, BLACK);
 }
 
 int footerTop() { return g.height - 130; }
@@ -347,6 +398,31 @@ void footerBack() {
 
 // The reader turns Wi-Fi off for power saving, so every network action brings it
 // up first. interactive=true shows the system connection UI when needed.
+// realW x realH -> scale, layout units, fonts.
+void applyScreenSize(int realW, int realH, bool reloadFonts) {
+    if (realW <= 0 || realH <= 0) {
+        realW = 1264;
+        realH = 1680;
+    }
+    g.realW = realW;
+    g.realH = realH;
+    int base = realW < realH ? realW : realH;
+    int scale = (base * 100 + 632) / 1264;  // rounded to the nearest percent
+    if (scale < 45) scale = 45;
+    if (scale > 140) scale = 140;
+    g.uiScale = scale;
+    g.width = realW * 100 / scale;
+    g.height = realH * 100 / scale;
+    if (reloadFonts) {
+        g.fontTitle = openFontSafe(DEFAULTFONTB, scaledFontSize(54));
+        g.fontBig = openFontSafe(DEFAULTFONTB, scaledFontSize(64));
+        g.fontText = openFontSafe(DEFAULTFONT, scaledFontSize(40));
+        g.fontSmall = openFontSafe(DEFAULTFONT, scaledFontSize(30));
+        g.fontReader = openReaderFont();
+        g.fontReaderBold = openReaderFontBold();
+    }
+}
+
 bool ensureNetwork(bool interactive) {
     iv_netinfo *info = NetInfo();
     if (info && info->connected) return true;
@@ -407,15 +483,15 @@ void updateProgress(int percent) {
     int barW = g.width - 180;
     int barY = g.height / 3 + 240;
     int barH = 44;
-    DrawRect(barX, barY, barW, barH, BLACK);
+    fxRect(barX, barY, barW, barH, BLACK);
     if (percent > 0) {
         int fill = (barW - 8) * percent / 100;
-        if (fill > 0) FillArea(barX + 4, barY + 4, fill, barH - 8, BLACK);
+        if (fill > 0) fxFill(barX + 4, barY + 4, fill, barH - 8, BLACK);
     }
     char buf[32];
     snprintf(buf, sizeof(buf), "%d%%", percent);
     text(0, barY + barH + 20, g.width, 70, buf, g.fontText, BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
-    PartialUpdate(0, barY - 10, g.width, barH + 110);
+    PartialUpdate(0, px(barY - 10), g.realW, px(barH + 110));
 }
 
 // ---------------------------------------------------------------- network ops
@@ -637,8 +713,11 @@ void addById(const std::string &rawId) {
 // reader: /reader/<workId> gives the chapter list, /reader/<workId>/chapter?id=
 // gives the text (obfuscated, see reader.cpp). Everything below is UI + layout.
 
-const int READER_TOP = 84;    // first text line: below the status strip
-const int READER_FOOT = 70;   // bottom strip: chapter title + page counters
+const int READER_TOP = 84;    // first text line (layout units): below the status strip
+const int READER_FOOT = 70;   // bottom strip (layout units): chapter title + page counters
+
+int readerTopPx() { return px(READER_TOP); }
+int readerFootPx() { return px(READER_FOOT); }
 
 int readerLineHeight() {
     if (!g.fontReader) return 53;
@@ -653,7 +732,7 @@ int readerIndent() {
 }
 
 int readerLinesPerPage() {
-    int available = (g.height - READER_FOOT) - READER_TOP;
+    int available = (g.realH - readerFootPx()) - readerTopPx();
     int perPage = available / readerLineHeight();
     return perPage > 0 ? perPage : 1;
 }
@@ -819,7 +898,8 @@ void relayoutReader() {
     if (!g.fontReader) return;
     SetFont(g.fontReader, BLACK);
     reader::MeasureFn measure = [](const std::string &s) { return StringWidth(s.c_str()); };
-    g.rLines = reader::wrapText(g.rText, g.width - 2 * MARGIN, readerIndent(), measure);
+    const int wrapWidth = px(g.width - 2 * MARGIN);
+    g.rLines = reader::wrapText(g.rText, wrapWidth, readerIndent(), measure);
 
     // The chapter title belongs to the first page of the chapter, as a heading: it is
     // wrapped with the bold font and takes the same line height, so pagination stays
@@ -829,7 +909,7 @@ void relayoutReader() {
         if (!title.empty()) {
             SetFont(g.fontReaderBold, BLACK);
             std::vector<reader::TextLine> heading =
-                reader::wrapText(title, g.width - 2 * MARGIN, 0, measure);
+                reader::wrapText(title, wrapWidth, 0, measure);
             for (size_t i = 0; i < heading.size(); i++) {
                 heading[i].heading = true;
                 heading[i].paragraphStart = false;
@@ -1598,7 +1678,7 @@ void onHomeSyncTimer() {
 }
 
 void drawContinueCard(int x, int y, int w, int h, const Work &work, const SavedPosition &saved) {
-    DrawRect(x, y, w, h, BLACK);
+    fxRect(x, y, w, h, BLACK);
 
     // The progress bar sits above the bottom edge with its own margin, so it reads as a
     // separate field and never touches the frame or the text above it.
@@ -1615,9 +1695,9 @@ void drawContinueCard(int x, int y, int w, int h, const Work &work, const SavedP
     if (coverY < y + 6) coverY = y + 6;
     ibitmap *cover = coverBitmap(work.id);
     if (cover) {
-        StretchBitmap(x + 12, coverY, coverW, coverH, cover, 0);
+        fxStretch(x + 12, coverY, coverW, coverH, cover, 0);
     } else {
-        DrawRect(x + 12, coverY, coverW, coverH, LGRAY);
+        fxRect(x + 12, coverY, coverW, coverH, LGRAY);
     }
 
     int textX = x + 12 + coverW + 16;
@@ -1638,9 +1718,9 @@ void drawContinueCard(int x, int y, int w, int h, const Work &work, const SavedP
 
     if (saved.bookPercent >= 0) {
         int barW = w - 24;
-        DrawRect(x + 12, barY, barW, barHeight, LGRAY);
+        fxRect(x + 12, barY, barW, barHeight, LGRAY);
         int fill = (int)(barW * saved.bookPercent / 100.0);
-        if (fill > 0) FillArea(x + 12, barY, fill, barHeight, BLACK);
+        if (fill > 0) fxFill(x + 12, barY, fill, barHeight, BLACK);
     }
     addHit(x, y, w, h, A_CONTINUE);
 }
@@ -1665,7 +1745,7 @@ void drawHome() {
     if (y < BAR_H + 12) y = BAR_H + 12;
 
     if (g.logo) {
-        StretchBitmap((g.width - logoW) / 2, y, logoW, logoH, g.logo, 0);
+        fxStretch((g.width - logoW) / 2, y, logoW, logoH, g.logo, 0);
     }
     y += logoH + 12;
     text(0, y, g.width, wordH, "author.today", g.fontBig, BLACK, ALIGN_CENTER | VALIGN_MIDDLE);
@@ -1673,7 +1753,7 @@ void drawHome() {
     text(0, y, g.width, subH, "для PocketBook · версия " + std::string(kVersion), g.fontSmall,
          DGRAY, ALIGN_CENTER | VALIGN_MIDDLE);
     y += subH + 18;
-    DrawLine(MARGIN, y, g.width - MARGIN, y, BLACK);
+    fxLine(MARGIN, y, g.width - MARGIN, y, BLACK);
     y += 16 + gap;
 
     if (hasLast) {
@@ -1702,7 +1782,7 @@ void drawLogin() {
          ALIGN_LEFT | VALIGN_MIDDLE);
     addHit(MARGIN, y, g.width - 2 * MARGIN, rowH, A_EDIT_LOGIN);
     y += rowH;
-    DrawLine(MARGIN, y, g.width - MARGIN, y, LGRAY);
+    fxLine(MARGIN, y, g.width - MARGIN, y, LGRAY);
 
     std::string passShown = g.passField.empty() ? "<нажмите, чтобы ввести>" : "********";
     text(MARGIN, y + 20, g.width - 2 * MARGIN, 50, "Пароль", g.fontSmall, DGRAY,
@@ -1711,7 +1791,7 @@ void drawLogin() {
          ALIGN_LEFT | VALIGN_MIDDLE);
     addHit(MARGIN, y, g.width - 2 * MARGIN, rowH, A_EDIT_PASS);
     y += rowH;
-    DrawLine(MARGIN, y, g.width - MARGIN, y, LGRAY);
+    fxLine(MARGIN, y, g.width - MARGIN, y, LGRAY);
 
     std::string codeShown = g.codeField.empty() ? "<если сайт просит код с почты>" : g.codeField;
     text(MARGIN, y + 20, g.width - 2 * MARGIN, 50, "Код подтверждения (необязательно)",
@@ -1883,10 +1963,10 @@ void drawLibrary() {
             int y = listTop + row * cellH;
 
             int coverX = x + (cellW - gridCoverW) / 2;
-            DrawRect(coverX, y, gridCoverW, gridCoverH, LGRAY);
+            fxRect(coverX, y, gridCoverW, gridCoverH, LGRAY);
             ibitmap *cover = coverBitmap(w.id);
             if (cover) {
-                StretchBitmap(coverX + 1, y + 1, gridCoverW - 2, gridCoverH - 2, cover, 0);
+                fxStretch(coverX + 1, y + 1, gridCoverW - 2, gridCoverH - 2, cover, 0);
             }
             addHit(coverX, y, gridCoverW, gridCoverH, A_WORK_BASE + index);
             text(x, y + gridCoverH + 6, cellW, 76, w.title, g.fontSmall, BLACK,
@@ -1912,10 +1992,10 @@ void drawLibrary() {
             const Work &w = g.works[index];
             int coverX = MARGIN + 4;
             int coverY = y + (rowH - coverH) / 2;
-            DrawRect(coverX, coverY, coverW, coverH, LGRAY);
+            fxRect(coverX, coverY, coverW, coverH, LGRAY);
             ibitmap *cover = coverBitmap(w.id);
             if (cover) {
-                StretchBitmap(coverX + 1, coverY + 1, coverW - 2, coverH - 2, cover, 0);
+                fxStretch(coverX + 1, coverY + 1, coverW - 2, coverH - 2, cover, 0);
             }
             int textX = coverX + coverW + 16;
             int textW = buttonX - 16 - textX;
@@ -1932,7 +2012,7 @@ void drawLibrary() {
             button(buttonX, y + (rowH - buttonH) / 2, buttonW, buttonH,
                    w.downloaded() ? "Скачано" : "Скачать", A_DOWNLOAD_BASE + index, false,
                    g.fontSmall);
-            DrawLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
+            fxLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
             y += rowH;
         }
     }
@@ -1987,12 +2067,12 @@ void drawChapterList() {
         if (index >= (int)g.rBook.chapters.size()) break;
         const ReaderChapter &ch = g.rBook.chapters[index];
         bool current = (size_t)index == g.rChapter;
-        if (current) FillArea(MARGIN, y + 4, g.width - 2 * MARGIN, rowH - 8, 0xEEEEEE);
+        if (current) fxFill(MARGIN, y + 4, g.width - 2 * MARGIN, rowH - 8, 0xEEEEEE);
         std::string label = std::to_string(index + 1) + ". " + ch.title;
         text(MARGIN + 10, y, g.width - 2 * MARGIN - 20, rowH, label, g.fontText, BLACK,
              ALIGN_LEFT | VALIGN_MIDDLE);
         addHit(MARGIN, y, g.width - 2 * MARGIN, rowH, A_TOC_BASE + index);
-        DrawLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
+        fxLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
         y += rowH;
     }
 
@@ -2064,23 +2144,25 @@ void drawReader() {
                                      std::to_string((int)g.rBook.chapters.size());
 
 
+    // The body is drawn in real pixels: line heights and word widths come from the font.
     int lineH = readerLineHeight();
-    int width = g.width - 2 * MARGIN;
+    int left = px(MARGIN);
+    int width = px(g.width - 2 * MARGIN);
     int indent = readerIndent();
     size_t start = g.rPages.empty() ? 0 : g.rPages[g.rPage];
     int perPage = readerLinesPerPage();
-    int y = READER_TOP;
+    int y = readerTopPx();
     for (int i = 0; i < perPage; i++) {
         size_t index = start + (size_t)i;
         if (index >= g.rLines.size()) break;
         const reader::TextLine &line = g.rLines[index];
         if (line.heading) {
-            text(MARGIN, y, width, lineH, line.text, g.fontReaderBold, BLACK,
-                 ALIGN_CENTER | VALIGN_TOP);
+            textRaw(left, y, width, lineH, line.text, g.fontReaderBold, BLACK,
+                    ALIGN_CENTER | VALIGN_TOP);
             y += lineH;
             continue;
         }
-        int x = MARGIN + (line.paragraphStart ? indent : 0);
+        int x = left + (line.paragraphStart ? indent : 0);
         int avail = width - (line.paragraphStart ? indent : 0);
         bool lastOfParagraph = (index + 1 >= g.rLines.size()) || g.rLines[index + 1].paragraphStart;
         drawBodyLine(x, y, avail, lineH, line.text, !lastOfParagraph);
@@ -2088,18 +2170,20 @@ void drawReader() {
     }
 
     // Bottom strip: chapter title on the left, "гл. N/M · стр. X/Y" on the right.
-    int barTop = g.height - READER_FOOT;
-    DrawLine(MARGIN, barTop, g.width - MARGIN, barTop, LGRAY);
-    int rightWidth = 320;
-    int leftWidth = width - rightWidth - 10;
+    int barTop = g.realH - readerFootPx();
+    DrawLine(left, barTop, px(g.width - MARGIN), barTop, LGRAY);
+    int rightWidth = px(320);
+    int leftWidth = width - rightWidth - px(10);
+    int stripY = barTop + px(6);
+    int stripH = readerFootPx() - px(12);
     if (leftWidth > 0) {
-        text(MARGIN, barTop + 6, leftWidth, READER_FOOT - 12, chapterTitle, g.fontSmall, BLACK,
-             ALIGN_LEFT | VALIGN_MIDDLE);
+        textRaw(left, stripY, leftWidth, stripH, chapterTitle, g.fontSmall, BLACK,
+                ALIGN_LEFT | VALIGN_MIDDLE);
     }
     std::string right = chapterLabel;
     if (!pageLabel.empty()) right += "  ·  " + pageLabel;
-    text(MARGIN + width - rightWidth, barTop + 6, rightWidth, READER_FOOT - 12, right,
-         g.fontSmall, DGRAY, ALIGN_RIGHT | VALIGN_MIDDLE);
+    textRaw(left + width - rightWidth, stripY, rightWidth, stripH, right, g.fontSmall, DGRAY,
+            ALIGN_RIGHT | VALIGN_MIDDLE);
 
     // Nine tap zones over the whole screen (3x3), no buttons:
     //   right column          -> next page
@@ -2133,8 +2217,8 @@ void drawReaderMenu() {
     int top = 176;
     ibitmap *cover = coverBitmap(g.rBook.workId);
     if (cover) {
-        DrawRect(MARGIN, top, coverW, coverH, LGRAY);
-        StretchBitmap(MARGIN + 1, top + 1, coverW - 2, coverH - 2, cover, 0);
+        fxRect(MARGIN, top, coverW, coverH, LGRAY);
+        fxStretch(MARGIN + 1, top + 1, coverW - 2, coverH - 2, cover, 0);
     }
     int titleX = cover ? (MARGIN + coverW + 20) : MARGIN;
     int titleW = g.width - MARGIN - titleX;
@@ -2410,7 +2494,7 @@ void captureScreen(const char *tag) {
     if (now == lastTime && lastTag == tag) return;
     lastTime = now;
     lastTag = tag;
-    ibitmap *screen = BitmapFromScreen(0, 0, g.width, g.height);
+    ibitmap *screen = BitmapFromScreen(0, 0, g.realW, g.realH);
     if (!screen) return;
     std::string path = g.cfg.home + "/screen-" + tag + ".png";
     int ok = SavePNG(path.c_str(), screen);
@@ -2479,6 +2563,9 @@ void openSystemPanel() {
 }
 
 void onTouch(int x, int y) {
+    // Touches arrive in real pixels; the UI works in layout units.
+    x = x * 100 / g.uiScale;
+    y = y * 100 / g.uiScale;
     int action = hitTest(x, y);
     appDebug("touch " + std::to_string(x) + "," + std::to_string(y) + " -> " +
            std::to_string(action));
@@ -2719,21 +2806,22 @@ int handler(int type, int par1, int par2) {
     switch (type) {
         case EVT_INIT:
             OpenScreen();
-            g.width = ScreenWidth();
-            g.height = ScreenHeight();
-            // Era is 1264x1680: a sane fallback keeps the layout usable even if the
-            // framework reports zeroes before the first paint.
-            if (g.width <= 0 || g.height <= 0) {
-                g.width = 1264;
-                g.height = 1680;
+            {
+                int sw = ScreenWidth();
+                int sh = ScreenHeight();
+                if (sw <= 0 || sh <= 0) {
+                    sw = 1264;
+                    sh = 1680;
+                }
+                applyScreenSize(sw, sh, false);
             }
             g.cfg.init(FLASHDIR);
             g.cfg.load();
             g.ata.setup(g.cfg);
-            g.fontTitle = openFontSafe(DEFAULTFONTB, 54);
-            g.fontBig = openFontSafe(DEFAULTFONTB, 64);
-            g.fontText = openFontSafe(DEFAULTFONT, 40);
-            g.fontSmall = openFontSafe(DEFAULTFONT, 30);
+            g.fontTitle = openFontSafe(DEFAULTFONTB, scaledFontSize(54));
+            g.fontBig = openFontSafe(DEFAULTFONTB, scaledFontSize(64));
+            g.fontText = openFontSafe(DEFAULTFONT, scaledFontSize(40));
+            g.fontSmall = openFontSafe(DEFAULTFONT, scaledFontSize(30));
             g.fontReader = openReaderFont();
             g.fontReaderBold = openReaderFontBold();
             g.initialized = true;
@@ -2754,6 +2842,9 @@ int handler(int type, int par1, int par2) {
             if (!g.cfg.libraryState.empty()) g.libraryState = g.cfg.libraryState;
             appLog("start " + std::to_string(g.width) + "x" + std::to_string(g.height) + " home=" +
                    g.cfg.home + " books=" + g.cfg.books + " shelf=" + g.libraryState);
+            appLog("screen: " + std::to_string(g.realW) + "x" + std::to_string(g.realH) +
+                   " layout " + std::to_string(g.width) + "x" + std::to_string(g.height) +
+                   " scale " + std::to_string(g.uiScale));
 
             // The firmware may show our canvas shifted by the status panel height (the
             // bottom rows then wrap to the top). We draw our own status strip, so ask
@@ -2806,9 +2897,13 @@ int handler(int type, int par1, int par2) {
             break;
 
         case EVT_ORIENTATION:
-            g.width = ScreenWidth();
-            g.height = ScreenHeight();
-            appDebug("orientation " + std::to_string(g.width) + "x" + std::to_string(g.height));
+            {
+                int sw = ScreenWidth();
+                int sh = ScreenHeight();
+                if (sw > 0 && sh > 0) applyScreenSize(sw, sh, true);
+            }
+            appDebug("orientation " + std::to_string(g.width) + "x" + std::to_string(g.height) +
+                     " scale " + std::to_string(g.uiScale));
             // Re-flow the chapter for the new column width, keeping the place in the text.
             if (g.screen == SC_READER && !g.rLines.empty()) {
                 double percent = readerChapterPercent();
