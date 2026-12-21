@@ -175,7 +175,7 @@ struct AppState {
 
 AppState g;
 char g_editBuffer[256];
-const char *kVersion = "1.2";
+const char *kVersion = "1.3";
 
 const int MARGIN = 40;
 // A system-style strip on every screen: clock on the left, the shade arrow on the
@@ -2319,7 +2319,12 @@ void runUpdateCheck(bool interactive) {
     refresh();
     std::string question =
         "Доступна версия " + info.version + " (у вас " + kVersion + ").";
-    if (!info.notes.empty()) question += "\n\n" + info.notes;
+    if (!info.notes.empty()) {
+        // A long changelog does not fit the dialog: keep the first few lines.
+        std::string notes = info.notes;
+        if (notes.size() > 320) notes = notes.substr(0, 317) + "...";
+        question += "\n\n" + notes;
+    }
     int choice = DialogSynchro(ICON_QUESTION, "Обновление", question.c_str(), "Обновить", "Позже",
                                nullptr);
     if (choice == 1) applyUpdate(info);

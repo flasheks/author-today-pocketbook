@@ -25,13 +25,13 @@ PATH="$SDK/usr/bin:$PATH" LD_LIBRARY_PATH="$SDK/usr/lib" \
     bash "$ROOT/scripts/build.sh" > /dev/null
 cp "$ROOT/build/author.today.lab.app" "$WORK/update/author.today.app"
 
-echo ">> signing the fake update 1.3"
+echo ">> signing the fake update 1.4"
 openssl dgst -sha256 -sign "$ROOT/tests/fixtures/test-release-private.pem" \
     -out "$WORK/update/author.today.app.sig" "$WORK/update/author.today.app"
 SHA=$(sha256sum "$WORK/update/author.today.app" | cut -d' ' -f1)
 SIZE=$(stat -c%s "$WORK/update/author.today.app")
 cat > "$WORK/update/latest.json" <<JSON
-{"version":"1.3","url":"author.today.app","sig":"author.today.app.sig",
+{"version":"1.4","url":"author.today.app","sig":"author.today.app.sig",
  "sha256":"$SHA","size":$SIZE,"notes":"Тестовое обновление"}
 JSON
 
@@ -54,7 +54,7 @@ run_app() { # run_app <home> <scenario> <app-log>
         "$QEMU" -L "$SYSROOT" "$ROOT/build/author.today.lab.app" > "$3" 2>&1
 }
 
-echo ">> run 1: update 1.3 available"
+echo ">> run 1: update 1.4 available"
 start_server "$WORK/server1.log"
 run_app "$WORK/home" "$ROOT/tests/stub/scenario-update.txt" "$WORK/app1.log"
 RC=$?
@@ -64,8 +64,8 @@ kill "$SERVER_PID" 2>/dev/null
 check "$WORK/server1.log" "GET /update/latest.json" "manifest requested at start-up"
 check "$WORK/server1.log" "GET /update/author.today.app" "binary downloaded"
 check "$WORK/server1.log" "GET /update/author.today.app.sig" "signature downloaded"
-check "$WORK/home/system/author.today/debug.log" "update: installed 1.3" "update installed"
-check "$WORK/app1.log" "Версия 1.3 установлена" "the user is told to restart"
+check "$WORK/home/system/author.today/debug.log" "update: installed 1.4" "update installed"
+check "$WORK/app1.log" "Версия 1.4 установлена" "the user is told to restart"
 if cmp -s "$WORK/update/author.today.app" "$WORK/home/applications/author.today.app"; then
     echo "PASS the app binary was replaced by the update"
 else
