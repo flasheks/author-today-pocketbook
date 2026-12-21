@@ -1,8 +1,0 @@
-# Taps a work that is NOT downloaded and reports the resulting error message.
-# In the qemu sandbox there is no working DNS, so this exercises the failure path.
-
-shot 01-home
-touch 600 855
-shot 02-library
-touch 1120 605
-shot 03-after-download-attempt

@@ -1,4 +1,4 @@
-# build
+# build outputs of the local toolchain
 /build/
 /sdk/
 *.o
@@ -7,21 +7,32 @@
 # app packages
 *.app
 *.zip
-# local env
+# local environment
 .env
 secrets*
-# account for scripts/test_account.sh - never commit it
+# the reader account for live scripts - never commit
 /info
 # VS / editors
 .vs/
 .idea/
 *.user
-build/
-sdk/
 
-# user photos / scratch captures
+# local-only development material (not in the repository):
+# detailed developer notes, screenshots, tests, tools and build/release scripts
+/README-dev.md
+/docs/
+/tests/
+/tools/
+/scripts/
 /screen/
-build/shots/device-*.png
 
 # release signing key - never commit
 /keys/
+
+# the ready-to-install build that IS published in the repository
+!dist/
+!dist/applications/
+!dist/applications/*.app
+!dist/system/
+!dist/system/lib/
+!dist/system/lib/author.today/

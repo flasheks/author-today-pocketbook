@@ -1,6 +1,0 @@
-# Cookie-jar run: the app starts already signed in, so it must go straight to the
-# library when "Моя библиотека" is tapped (no login screen, no password).
-
-shot 01-home
-touch 600 855
-shot 02-library

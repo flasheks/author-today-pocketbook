@@ -1,2 +1,0 @@
-# Second start on the same day: the update check must not run again.
-shot 01-home
