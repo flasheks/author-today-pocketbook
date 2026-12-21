@@ -96,6 +96,20 @@ struct Hit {
     int action;
 };
 
+struct SavedPosition {
+    std::string chapterId;
+    int page = 0;
+    double percent = -1;     // -1 when the file has the old three-field format
+    int totalPages = 0;      // 0 when unknown
+    long long updatedAt = 0; // epoch seconds of the last save (0 for old records)
+    int chapterIndex = 0;
+    int chapterCount = 0;
+    double bookPercent = -1;
+    std::string chapterTitle;
+    std::string workTitle;
+    std::string author;
+};
+
 struct AppState {
     Config cfg;
     AuthorToday ata;
@@ -132,6 +146,12 @@ struct AppState {
     ifont *fontText = nullptr;
     ifont *fontSmall = nullptr;
 
+    // Home card resolved against the site: another device may be further in another book.
+    bool homeSiteCardValid = false;
+    Work homeSiteWork;
+    SavedPosition homeSiteSaved;
+    time_t homeSyncAt = 0;
+
     // Online reader state (the site's reader, see reader.h).
     ReaderBook rBook;
     std::string rText;              // current chapter as plain text
@@ -159,6 +179,7 @@ void captureScreen(const char *tag);
 void ensureCoversForPage();
 ibitmap *coverBitmap(const std::string &id);
 void onLinkLocalBookTimer();
+void onHomeSyncTimer();
 void openLocalBook(const Work &work);
 void openDownloadedBook(const Work &work);
 void applyReaderStyleChange();
@@ -533,6 +554,8 @@ void syncLibrary() {
                    util::pluralBooks((int)g.works.size());
         ensureCoversForPage();
         refresh();
+        // The site has just answered: refresh the home card from it as well.
+        SetWeakTimer("home_sync", onHomeSyncTimer, 250);
         return;
     }
     if (!works.empty()) g.screen = SC_LIBRARY;
@@ -673,19 +696,7 @@ double readerWorkPercent() {
     return percent;
 }
 
-struct SavedPosition {
-    std::string chapterId;
-    int page = 0;
-    double percent = -1;     // -1 when the file has the old three-field format
-    int totalPages = 0;      // 0 when unknown
-    long long updatedAt = 0; // epoch seconds of the last save (0 for old records)
-    int chapterIndex = 0;
-    int chapterCount = 0;
-    double bookPercent = -1;
-    std::string chapterTitle;
-    std::string workTitle;
-    std::string author;
-};
+
 
 // Tab-separated: id, chapterId, page, chapterPercent, totalPages, updatedAt,
 // chapterIndex, chapterCount, bookPercent, chapterTitle, workTitle, author.
@@ -732,6 +743,7 @@ std::string positionSafe(const std::string &value) {
 // the percent survives everything else and is what the site knows.
 void saveReadingPosition() {
     if (g.rBook.workId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
+    g.homeSiteCardValid = false;  // reading here: the local position is the newest
     std::string chapterId = g.rBook.chapters[g.rChapter].id;
     char chapterPercent[32];
     snprintf(chapterPercent, sizeof(chapterPercent), "%.2f", readerChapterPercent());
@@ -1440,6 +1452,11 @@ void onIdTyped(char *value) {
 // The home card: the book read most recently, resolved against the cached shelves so
 // the cover and the file state come from the library.
 bool buildLastWork(Work &work, SavedPosition &saved) {
+    if (g.homeSiteCardValid) {
+        work = g.homeSiteWork;
+        saved = g.homeSiteSaved;
+        return true;
+    }
     std::string id;
     if (!lastReadPosition(id, saved)) return false;
     static const char *states[] = {"all", "reading", "finished", "saved", "disliked"};
@@ -1473,6 +1490,100 @@ std::string homeProgressLabel(const SavedPosition &saved) {
         text += std::to_string((int)(saved.bookPercent + 0.5)) + "%";
     }
     return text;
+}
+
+// Reads the site's position for a work as a SavedPosition (chapter index/count, chapter
+// percent, book percent). False when the site has no position for it.
+bool fetchSitePosition(const std::string &workId, SavedPosition &sitePos) {
+    ReaderBook site;
+    std::string err;
+    if (!g.ata.fetchReaderBook(workId, site, err)) return false;
+    if (site.startChapterId.empty() || site.chapters.empty()) return false;
+    size_t index = site.startIndex();
+    if (index >= site.chapters.size()) index = site.chapters.size() - 1;
+    double chapterPercent = site.startProgress;
+    if (chapterPercent < 0) chapterPercent = 0;
+    if (chapterPercent > 100) chapterPercent = 100;
+
+    double total = 0;
+    double before = 0;
+    for (size_t i = 0; i < site.chapters.size(); i++) {
+        double length = site.chapters[i].textLength > 0 ? (double)site.chapters[i].textLength : 1.0;
+        total += length;
+        if (i < index) before += length;
+    }
+    double current = site.chapters[index].textLength > 0 ? (double)site.chapters[index].textLength
+                                                         : 1.0;
+    double bookPercent = total > 0 ? (before + current * chapterPercent / 100.0) / total * 100.0
+                                   : 0.0;
+
+    sitePos = SavedPosition();
+    sitePos.chapterId = site.startChapterId;
+    sitePos.chapterIndex = (int)index;
+    sitePos.chapterCount = (int)site.chapters.size();
+    sitePos.percent = chapterPercent;
+    sitePos.bookPercent = bookPercent;
+    sitePos.chapterTitle = site.chapters[index].title;
+    return true;
+}
+
+// The site is further than what this device remembers for that work.
+bool siteAheadOfLocal(const std::string &workId, const SavedPosition &sitePos,
+                      SavedPosition &local) {
+    if (!loadReadingPosition(workId, local)) return true;  // never read here
+    if (sitePos.chapterIndex > local.chapterIndex) return true;
+    if (sitePos.chapterIndex < local.chapterIndex) return false;
+    return sitePos.percent > local.percent + 5.0;
+}
+
+// Another device may have moved to another book: ask the site for the "reading" shelf and
+// take the first work whose site position is ahead of this device's. Runs in the
+// background after the home screen is drawn; silently skipped without network.
+void syncHomeFromSite() {
+    if (!g.ata.hasCookies()) return;
+    if (!ensureNetwork(false)) return;
+    g.homeSyncAt = time(nullptr);
+
+    std::vector<Work> shelf;
+    std::string err;
+    if (!g.ata.fetchLibrary(shelf, err, true, "reading")) {
+        appDebug("home sync: shelf fetch failed: " + err);
+        return;
+    }
+    int checked = 0;
+    for (size_t i = 0; i < shelf.size() && checked < 3; i++) {
+        SavedPosition sitePos;
+        if (!fetchSitePosition(shelf[i].id, sitePos)) continue;
+        checked++;
+        SavedPosition local;
+        if (!siteAheadOfLocal(shelf[i].id, sitePos, local)) continue;
+
+        sitePos.workTitle = shelf[i].title;
+        sitePos.author = shelf[i].author;
+        g.homeSiteWork = shelf[i];
+        g.homeSiteSaved = sitePos;
+        g.homeSiteCardValid = true;
+        appLog("home sync: #" + shelf[i].id + " ahead on the site (chapter " +
+               std::to_string(sitePos.chapterIndex + 1) + "/" +
+               std::to_string(sitePos.chapterCount) + ", " +
+               std::to_string((int)sitePos.bookPercent) + "%)");
+        if (g.screen == SC_HOME) refresh();
+        return;
+    }
+    appDebug("home sync: nothing ahead on the site");
+    if (g.homeSiteCardValid) {
+        g.homeSiteCardValid = false;
+        if (g.screen == SC_HOME) refresh();
+    }
+}
+
+void onHomeSyncTimer() {
+    ClearTimer(onHomeSyncTimer);
+    // Allowed from the library too: the Wi-Fi usually comes up there, and by the time the
+    // user returns home the card is already refreshed.
+    if (g.screen != SC_HOME && g.screen != SC_LIBRARY) return;
+    if (g.homeSyncAt != 0 && time(nullptr) - g.homeSyncAt < 45) return;
+    syncHomeFromSite();
 }
 
 void drawContinueCard(int x, int y, int w, int h, const Work &work, const SavedPosition &saved) {
@@ -2388,6 +2499,7 @@ void onTouch(int x, int y) {
             g.settingsFromReader = false;
             g.screen = SC_HOME;
             refresh();
+            SetWeakTimer("home_sync", onHomeSyncTimer, 300);
             break;
         case A_DO_LOGIN: doLogin(); break;
         case A_EDIT_LOGIN: openEditor("Логин (e-mail)", g.loginField, KBD_NORMAL, 1); break;
@@ -2459,6 +2571,7 @@ int handler(int type, int par1, int par2) {
             g.initialized = true;
             g.debug = getenv("AT_DEBUG") != nullptr || util::fileExists(g.cfg.home + "/debug");
             g.gridMode = g.cfg.libraryGrid;
+            SetWeakTimer("home_sync", onHomeSyncTimer, 1200);
             {
                 std::string logoPath = g.cfg.home + "/logo.png";
                 if (!util::fileExists(logoPath)) {

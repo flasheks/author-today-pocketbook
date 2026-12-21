@@ -1,0 +1,10 @@
+# Home card sync: login, go to the library and back to the home screen; the background
+# sync must switch the card to the book the site says was read last.
+shot 01-home
+touch 600 1010
+touch 600 245
+touch 600 385
+touch 400 1600
+shot 02-library
+touch 1000 1600
+shot 03-home-synced
