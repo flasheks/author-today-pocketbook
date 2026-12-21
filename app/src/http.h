@@ -52,6 +52,7 @@ private:
     std::string cookiePath_;
     std::string userAgent_;
     std::string caFile_;
+    std::string dnsError_;  // host that failed to resolve
     bool initialized_ = false;
     // The firmware's libcurl already knows its own CA store and rejects an explicit
     // CURLOPT_CAINFO (curl 77 "problem with the SSL CA cert"), so the bundle shipped
@@ -60,6 +61,6 @@ private:
     bool useCaFile_ = false;
     bool caFileProvenBroken_ = false;
 
-    void applyCommon(const std::string &url);
+    bool applyCommon(const std::string &url);
     bool shouldRetryWithCaFile(int curlCode) const;
 };

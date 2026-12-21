@@ -230,7 +230,7 @@ void splitUrl(const std::string &url, std::string &host, std::string &port) {
     }
 }
 
-void Http::applyCommon(const std::string &url) {
+bool Http::applyCommon(const std::string &url) {
     CURL *c = static_cast<CURL *>(curl_);
     curl_easy_reset(c);
     curl_easy_setopt(c, CURLOPT_URL, url.c_str());
@@ -248,19 +248,29 @@ void Http::applyCommon(const std::string &url) {
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
     curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 120L);
 
-    // Resolve through the system resolver and pin the address for curl.
+    // Resolve through the system resolver and pin the address for curl. If that
+    // fails we stop here: curl's own c-ares would only wait for its timeout (the
+    // firmware may have no /etc/resolv.conf), and the caller wants a quick answer
+    // to retry a moment later.
     std::string host, port;
     splitUrl(url, host, port);
-    std::string ip = resolveIPv4(host);
     if (resolve_) {
         curl_slist_free_all(static_cast<struct curl_slist *>(resolve_));
         resolve_ = nullptr;
     }
-    if (!ip.empty()) {
-        std::string entry = host + ":" + port + ":" + ip;
-        struct curl_slist *list = curl_slist_append(nullptr, entry.c_str());
-        curl_easy_setopt(c, CURLOPT_RESOLVE, list);
-        resolve_ = list;
+    dnsError_.clear();
+    bool dnsOk = true;
+    if (!host.empty()) {
+        std::string ip = resolveIPv4(host);
+        if (ip.empty()) {
+            dnsError_ = host;
+            dnsOk = false;
+        } else {
+            std::string entry = host + ":" + port + ":" + ip;
+            struct curl_slist *list = curl_slist_append(nullptr, entry.c_str());
+            curl_easy_setopt(c, CURLOPT_RESOLVE, list);
+            resolve_ = list;
+        }
     }
 
     if (!cookiePath_.empty()) {
@@ -271,6 +281,7 @@ void Http::applyCommon(const std::string &url) {
     if (useCaFile_ && !caFile_.empty()) {
         curl_easy_setopt(c, CURLOPT_CAINFO, caFile_.c_str());
     }
+    return dnsOk;
 }
 
 HttpResult Http::get(const std::string &url, int timeoutSec) {
@@ -282,7 +293,10 @@ HttpResult Http::get(const std::string &url, int timeoutSec) {
     CURL *c = static_cast<CURL *>(curl_);
     char errbuf[CURL_ERROR_SIZE];
     errbuf[0] = 0;
-    applyCommon(url);
+    if (!applyCommon(url)) {
+        result.error = "не удалось разрешить " + dnsError_ + " (DNS)";
+        return result;
+    }
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeoutSec);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, writeToString);
@@ -327,7 +341,10 @@ HttpResult Http::post(const std::string &url, const std::string &formBody, int t
     CURL *c = static_cast<CURL *>(curl_);
     char errbuf[CURL_ERROR_SIZE];
     errbuf[0] = 0;
-    applyCommon(url);
+    if (!applyCommon(url)) {
+        result.error = "не удалось разрешить " + dnsError_ + " (DNS)";
+        return result;
+    }
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeoutSec);
     curl_easy_setopt(c, CURLOPT_POST, 1L);
@@ -382,7 +399,10 @@ HttpResult Http::postJson(const std::string &url, const std::string &json,
     CURL *c = static_cast<CURL *>(curl_);
     char errbuf[CURL_ERROR_SIZE];
     errbuf[0] = 0;
-    applyCommon(url);
+    if (!applyCommon(url)) {
+        result.error = "не удалось разрешить " + dnsError_ + " (DNS)";
+        return result;
+    }
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeoutSec);
     curl_easy_setopt(c, CURLOPT_POST, 1L);
@@ -446,7 +466,10 @@ HttpResult Http::download(const std::string &url, const std::string &destPath,
     CURL *c = static_cast<CURL *>(curl_);
     char errbuf[CURL_ERROR_SIZE];
     errbuf[0] = 0;
-    applyCommon(url);
+    if (!applyCommon(url)) {
+        result.error = "не удалось разрешить " + dnsError_ + " (DNS)";
+        return result;
+    }
     curl_easy_setopt(c, CURLOPT_ERRORBUFFER, errbuf);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, (long)timeoutSec);
     curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, writeToFile);

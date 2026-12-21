@@ -160,6 +160,7 @@ struct AppState {
     // Home card resolved against the site: another device may be further in another book.
     Http updateHttp;                  // GitHub requests (updates), separate cookie handle
     bool homeSiteCardValid = false;
+    int updateRetry = 0;  // automatic update check retries
     Work homeSiteWork;
     SavedPosition homeSiteSaved;
     time_t homeSyncAt = 0;
@@ -196,7 +197,7 @@ int scaledReaderFontSize(int base) {
     return size < floorSize ? floorSize : size;
 }
 char g_editBuffer[256];
-const char *kVersion = "1.4";
+const char *kVersion = "1.5";
 
 const int MARGIN = 40;
 // A system-style strip on every screen: clock on the left, the shade arrow on the
@@ -211,6 +212,7 @@ ibitmap *coverBitmap(const std::string &id);
 void onLinkLocalBookTimer();
 void onHomeSyncTimer();
 void onUpdateCheckTimer();
+void checkUpdatesInteractive();
 void openLocalBook(const Work &work);
 void openDownloadedBook(const Work &work);
 void applyReaderStyleChange();
@@ -2090,7 +2092,7 @@ void drawBodyLine(int x, int y, int width, int lineH, const std::string &line, b
     if (!g.fontReader || line.empty()) return;
     SetFont(g.fontReader, BLACK);
     if (!justify) {
-        text(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
+        textRaw(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
         return;
     }
 
@@ -2107,7 +2109,7 @@ void drawBodyLine(int x, int y, int width, int lineH, const std::string &line, b
         }
     }
     if (words.size() < 2) {
-        text(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
+        textRaw(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
         return;
     }
 
@@ -2118,7 +2120,7 @@ void drawBodyLine(int x, int y, int width, int lineH, const std::string &line, b
     int extra = width - natural;
     // Nothing to stretch (line already full) or the measurement is odd: leave as is.
     if (extra <= 0 || natural <= 0) {
-        text(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
+        textRaw(x, y, width, lineH, line, g.fontReader, BLACK, ALIGN_LEFT | VALIGN_TOP);
         return;
     }
 
@@ -2126,7 +2128,7 @@ void drawBodyLine(int x, int y, int width, int lineH, const std::string &line, b
     int cursor = x;
     for (size_t i = 0; i < words.size(); i++) {
         int wordWidth = StringWidth(words[i].c_str());
-        text(cursor, y, wordWidth + gap, lineH, words[i], g.fontReader, BLACK,
+        textRaw(cursor, y, wordWidth + gap, lineH, words[i], g.fontReader, BLACK,
              ALIGN_LEFT | VALIGN_TOP);
         cursor += wordWidth + gap;
     }
@@ -2366,6 +2368,10 @@ void applyUpdate(const UpdateInfo &info) {
 
 // interactive=true: from the Settings button (reports "no updates" and errors);
 // interactive=false: the once-a-day check at start-up (silent when nothing is new).
+// One attempt, no retry loops: bring Wi-Fi up (like the library sync does), ask for
+// the manifest once and report the result. A transport failure (DNS not ready, no
+// network) is not remembered as "checked today", so the next start or library sync
+// tries again; the site's own answer (even an HTTP error) does count.
 void runUpdateCheck(bool interactive) {
     bool network = interactive ? ensureNetwork(true) : ensureNetwork(false);
     if (!network) {
@@ -2373,17 +2379,19 @@ void runUpdateCheck(bool interactive) {
         return;
     }
     if (interactive) showBusy("Обновление", "Проверяем обновления…");
-    HttpResult res = g.updateHttp.get(update::manifestUrl(), 25);
-    g.cfg.lastUpdateCheck = todayStamp();  // checked today either way
-    g.cfg.save();
-
+    HttpResult res = g.updateHttp.get(update::manifestUrl(), 15);
     UpdateInfo info;
     std::string err;
+    bool transportError = !res.ok() && !res.error.empty();
     if (!res.ok() || !update::parseManifest(res.body, info, err)) {
         std::string reason = res.ok() ? err
                                       : (res.error.empty() ? ("HTTP " + std::to_string(res.status))
                                                            : res.error);
-        appDebug("update: manifest failed: " + reason);
+        appLog("update: manifest failed: " + reason);
+        if (!transportError) {
+            g.cfg.lastUpdateCheck = todayStamp();
+            g.cfg.save();
+        }
         if (interactive) {
             refresh();
             Message(ICON_WARNING, "Обновление",
@@ -2391,6 +2399,9 @@ void runUpdateCheck(bool interactive) {
         }
         return;
     }
+    g.cfg.lastUpdateCheck = todayStamp();
+    g.cfg.save();
+
     if (!update::versionNewer(info.version, kVersion)) {
         appDebug("update: up to date (" + std::string(kVersion) + ")");
         if (interactive) {
@@ -2417,8 +2428,23 @@ void runUpdateCheck(bool interactive) {
 void onUpdateCheckTimer() {
     ClearTimer(onUpdateCheckTimer);
     if (g.cfg.lastUpdateCheck == todayStamp()) return;
+    iv_netinfo *info = NetInfo();
+    bool wasConnected = info && info->connected;
     if (!ensureNetwork(false)) return;
+    if (!wasConnected && g.updateRetry == 0) {
+        // We just brought Wi-Fi up silently: give the resolver a moment before the
+        // single attempt (a fresh connection sometimes cannot resolve yet).
+        g.updateRetry = 1;
+        SetWeakTimer("update_check", onUpdateCheckTimer, 3000);
+        return;
+    }
+    g.updateRetry = 0;
     runUpdateCheck(false);
+}
+
+void checkUpdatesInteractive() {
+    g.updateRetry = 0;
+    runUpdateCheck(true);
 }
 
 void drawSettings() {
@@ -2713,7 +2739,7 @@ void onTouch(int x, int y) {
         case A_SHELF_DISLIKED: switchShelf("disliked"); break;
         case A_SHELF_DOWNLOADED: switchShelf("downloaded"); break;
         case A_CHECK_UPDATE:
-            runUpdateCheck(true);
+            checkUpdatesInteractive();
             return;
         case A_CONTINUE: {
             Work work;
