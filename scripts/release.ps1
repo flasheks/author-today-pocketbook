@@ -61,7 +61,14 @@ if (-not (Test-Path $app)) { throw "build output missing: $app" }
 Copy-Item $app (Join-Path $outDir "author.today.bin") -Force
 
 Write-Host ">> signing"
-$keyWsl = "/mnt/c/" + ($KeyPath -replace '^C:\\', '' -replace '\\', '/')
+# Any drive letter: C:\... -> /mnt/c/...
+$keyFull = (Resolve-Path $KeyPath).Path
+$keyWsl = if ($keyFull -match '^([A-Za-z]):\\(.*)$') {
+    "/mnt/" + $Matches[1].ToLower() + "/" + ($Matches[2] -replace '\\', '/')
+} else {
+    ($keyFull -replace '\\', '/')
+}
+Write-Host "   key: $keyWsl"
 $outWsl = "/mnt/d/ProgLang/pocketbook/build/release"
 $code = Invoke-Native { wsl -e bash -c "cd $outWsl && openssl dgst -sha256 -sign '$keyWsl' -out author.today.bin.sig author.today.bin" }
 if ($code -ne 0) { throw "signing failed" }
