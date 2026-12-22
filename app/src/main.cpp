@@ -161,6 +161,7 @@ struct AppState {
     Http updateHttp;                  // GitHub requests (updates), separate cookie handle
     bool homeSiteCardValid = false;
     bool netSetupDeclined = false;  // Wi-Fi setup offered once per run
+    bool netWakeTried = false;  // silent reconnect attempted this offline episode
     int updateRetry = 0;  // automatic update check retries
     Work homeSiteWork;
     SavedPosition homeSiteSaved;
@@ -444,6 +445,22 @@ bool ensureNetwork(bool interactive) {
         return false;
     }
 
+    // Wi-Fi sleeps after idle. If a network is already configured, reconnect it quietly:
+    // the setup dialog is only for the case when there is really no connection.
+    char **known = EnumConnections();
+    if (!g.netWakeTried && known && known[0] && known[0][0]) {
+        g.netWakeTried = true;
+        appLog("network: waking known Wi-Fi");
+        NetConnectSilent(nullptr);
+        info = NetInfo();
+        if (info && info->connected) {
+            g.netWakeTried = false;  // the next sleep will be woken again
+            appLog(std::string("network: connected to ") + (info->name[0] ? info->name : "Wi-Fi"));
+            return true;
+        }
+        appLog("network: known Wi-Fi is not available");
+    }
+
     // Offer to set up the network once per run.
     if (!g.netSetupDeclined) {
         g.netSetupDeclined = true;
@@ -457,6 +474,7 @@ bool ensureNetwork(bool interactive) {
             int rc = NetConnect(nullptr);
             info = NetInfo();
             if (info && info->connected) {
+                g.netWakeTried = false;
                 appLog(std::string("network: connected to ") + (info->name[0] ? info->name : "Wi-Fi") +
                        " (NetConnect " + std::to_string(rc) + ")");
                 return true;
