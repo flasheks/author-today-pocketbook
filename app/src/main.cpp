@@ -445,25 +445,15 @@ bool ensureNetwork(bool interactive) {
         return false;
     }
 
-    // Wi-Fi sleeps after idle. If a network is configured, wake it quietly and wait a
-    // little for the connection: the setup dialog is only for the case when there is
-    // really no connection.
-    char **known = EnumConnections();
-    int knownCount = 0;
-    if (known) {
-        while (known[knownCount]) knownCount++;
-    }
-    appLog("network: offline (state " + std::to_string((int)GetNetState()) + ", known " +
-           std::to_string(knownCount) + ")");
-    if (!g.netWakeTried && knownCount > 0) {
+    // Wi-Fi sleeps after idle. Wake the radio and wait a little for the connection:
+    // the setup dialog is only for the case when there is really no connection.
+    appLog("network: offline (state " + std::to_string((int)GetNetState()) + ")");
+    if (!g.netWakeTried) {
         g.netWakeTried = true;
         showBusy("Wi-Fi", "Подключаемся к сети…");
         int rc = NetConnectAsync(nullptr);
         appLog("network: wake -> NetConnectAsync " + std::to_string(rc));
-        if (rc != NET_OK) {
-            // No async connector on this firmware: fall back to the silent connect.
-            NetConnectSilent(nullptr);
-        } else {
+        if (rc == NET_OK) {
             for (int i = 0; i < 80; i++) {  // up to ~12 s
                 iv_usleep(150000);
                 info = NetInfo();
