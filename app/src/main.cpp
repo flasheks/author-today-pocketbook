@@ -160,6 +160,7 @@ struct AppState {
     // Home card resolved against the site: another device may be further in another book.
     Http updateHttp;                  // GitHub requests (updates), separate cookie handle
     bool homeSiteCardValid = false;
+    bool netSetupDeclined = false;  // Wi-Fi setup offered once per run
     int updateRetry = 0;  // automatic update check retries
     Work homeSiteWork;
     SavedPosition homeSiteSaved;
@@ -213,6 +214,7 @@ void onLinkLocalBookTimer();
 void onHomeSyncTimer();
 void onUpdateCheckTimer();
 void checkUpdatesInteractive();
+void showBusy(const std::string &title, const std::string &subtitle);
 void openLocalBook(const Work &work);
 void openDownloadedBook(const Work &work);
 void applyReaderStyleChange();
@@ -429,34 +431,43 @@ bool ensureNetwork(bool interactive) {
     iv_netinfo *info = NetInfo();
     if (info && info->connected) return true;
 
+    // Background work (home card sync, cover loading, the update check, progress
+    // reporting) never blocks on the network: without Wi-Fi it is simply skipped and
+    // the app keeps showing the data it already has. Connecting used to hang the UI
+    // for a long time when no network was available.
+    if (!interactive) return false;
+
     if (IsFlightModeEnabled()) {
         appDebug("network: flight mode is on");
-        if (interactive) {
-            Message(ICON_WARNING, "Wi-Fi",
-                    "Включён режим полёта. Отключите его в настройках ридера и повторите.", 6000);
-        }
+        Message(ICON_WARNING, "Wi-Fi",
+                "Включён режим полёта. Отключите его в настройках ридера и повторите.", 6000);
         return false;
     }
 
-    appDebug("network: connecting");
-    if (interactive) {
-        NetConnect2(nullptr, 1);  // system hourglass while connecting
-    } else {
-        NetConnectSilent(nullptr);
+    // Offer to set up the network once per run.
+    if (!g.netSetupDeclined) {
+        g.netSetupDeclined = true;
+        int choice = DialogSynchro(ICON_QUESTION, "Wi-Fi",
+                                   "Нет подключения к Wi-Fi.\nНастроить сеть?", "Настроить",
+                                   "Отмена", nullptr);
+        if (choice == 1) {
+            // System network window: connects the saved network, or shows the list of
+            // available ones (NetConnect(NULL) is the firmware's own network selector).
+            appLog("network: system network window");
+            int rc = NetConnect(nullptr);
+            info = NetInfo();
+            if (info && info->connected) {
+                appLog(std::string("network: connected to ") + (info->name[0] ? info->name : "Wi-Fi") +
+                       " (NetConnect " + std::to_string(rc) + ")");
+                return true;
+            }
+            appLog("network: still offline after the system window (" + std::to_string(rc) + ")");
+        }
     }
 
-    info = NetInfo();
-    if (info && info->connected) {
-        appDebug(std::string("network: connected to ") + info->name);
-        return true;
-    }
-
-    if (interactive) {
-        // No saved network or the user cancelled: let the system ask.
-        OpenNetworkInfo();
-        Message(ICON_INFORMATION, "Wi-Fi",
-                "Включите Wi-Fi и выберите сеть в системном окне, затем повторите действие.", 6000);
-    }
+    appLog("network: offline, working with saved data");
+    Message(ICON_WARNING, "Нет сети",
+            "Сайт author.today недоступен. Показаны последние сохранённые данные.", 6000);
     return false;
 }
 
@@ -2373,11 +2384,8 @@ void applyUpdate(const UpdateInfo &info) {
 // network) is not remembered as "checked today", so the next start or library sync
 // tries again; the site's own answer (even an HTTP error) does count.
 void runUpdateCheck(bool interactive) {
-    bool network = interactive ? ensureNetwork(true) : ensureNetwork(false);
-    if (!network) {
-        if (interactive) Message(ICON_WARNING, "Обновление", "Нет подключения к сети", 4000);
-        return;
-    }
+    // ensureNetwork has already shown the network dialog / the offline warning.
+    if (!ensureNetwork(interactive)) return;
     if (interactive) showBusy("Обновление", "Проверяем обновления…");
     HttpResult res = g.updateHttp.get(update::manifestUrl(), 15);
     UpdateInfo info;
@@ -2523,8 +2531,8 @@ void captureScreen(const char *tag) {
     ibitmap *screen = BitmapFromScreen(0, 0, g.realW, g.realH);
     if (!screen) return;
     std::string path = g.cfg.home + "/screen-" + tag + ".png";
-    int ok = SavePNG(path.c_str(), screen);
-    appDebug("capture " + path + (ok == 0 ? " ok" : " failed"));
+    SavePNG(path.c_str(), screen);
+    appDebug("capture " + path + (util::fileExists(path) ? " ok" : " failed"));
 }
 
 void refresh() {
