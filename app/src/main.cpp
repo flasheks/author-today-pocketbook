@@ -166,6 +166,8 @@ struct AppState {
     Work homeSiteWork;
     SavedPosition homeSiteSaved;
     time_t homeSyncAt = 0;
+    int homeSyncRetries = 0;          // background wake retries for the home sync
+    bool netWakeStarted = false;      // NetConnectAsync was started in the background
 
     // Online reader state (the site's reader, see reader.h).
     ReaderBook rBook;
@@ -430,7 +432,10 @@ void applyScreenSize(int realW, int realH, bool reloadFonts) {
 
 bool ensureNetwork(bool interactive) {
     iv_netinfo *info = NetInfo();
-    if (info && info->connected) return true;
+    if (info && info->connected) {
+        g.netWakeStarted = false;
+        return true;
+    }
 
     // Background work (home card sync, cover loading, the update check, progress
     // reporting) never blocks on the network: without Wi-Fi it is simply skipped and
@@ -870,15 +875,10 @@ std::string positionSafe(const std::string &value) {
 }
 
 // the percent survives everything else and is what the site knows.
-void saveReadingPosition() {
-    if (g.rBook.workId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
-    g.homeSiteCardValid = false;  // reading here: the local position is the newest
-    std::string chapterId = g.rBook.chapters[g.rChapter].id;
-    char chapterPercent[32];
-    snprintf(chapterPercent, sizeof(chapterPercent), "%.2f", readerChapterPercent());
-    char bookPercent[32];
-    snprintf(bookPercent, sizeof(bookPercent), "%.2f", readerWorkPercent());
-
+// Writes one work's position into reading.tsv (replacing its old record). The
+// timestamp is "now", so this record becomes the most recent one.
+void saveReadingRecord(const std::string &workId, const SavedPosition &pos) {
+    if (workId.empty()) return;
     std::string data;
     std::string existing;
     if (util::readFile(g.cfg.readingPath(), existing)) {
@@ -886,17 +886,39 @@ void saveReadingPosition() {
         for (size_t i = 0; i < lines.size(); i++) {
             size_t tab = lines[i].find('\t');
             if (tab == std::string::npos) continue;
-            if (lines[i].substr(0, tab) == g.rBook.workId) continue;  // replaced below
+            if (lines[i].substr(0, tab) == workId) continue;  // replaced below
             if (!lines[i].empty()) data += lines[i] + "\n";
         }
     }
-    data += g.rBook.workId + "\t" + chapterId + "\t" + std::to_string(g.rPage) + "\t" +
-            chapterPercent + "\t" + std::to_string(g.rPages.size()) + "\t" +
-            std::to_string((long long)time(nullptr)) + "\t" + std::to_string(g.rChapter) + "\t" +
-            std::to_string(g.rBook.chapters.size()) + "\t" + bookPercent + "\t" +
-            positionSafe(g.rBook.chapters[g.rChapter].title) + "\t" +
-            positionSafe(g.rBook.title) + "\t" + positionSafe(g.rBook.author) + "\n";
+    char chapterPercent[32];
+    snprintf(chapterPercent, sizeof(chapterPercent), "%.2f", pos.percent);
+    char bookPercent[32];
+    snprintf(bookPercent, sizeof(bookPercent), "%.2f", pos.bookPercent);
+    data += workId + "\t" + pos.chapterId + "\t" + std::to_string(pos.page) + "\t" +
+            chapterPercent + "\t" + std::to_string(pos.totalPages) + "\t" +
+            std::to_string((long long)time(nullptr)) + "\t" + std::to_string(pos.chapterIndex) + "\t" +
+            std::to_string(pos.chapterCount) + "\t" + bookPercent + "\t" +
+            positionSafe(pos.chapterTitle) + "\t" + positionSafe(pos.workTitle) + "\t" +
+            positionSafe(pos.author) + "\n";
     util::writeFile(g.cfg.readingPath(), data);
+}
+
+void saveReadingPosition() {
+    if (g.rBook.workId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
+    g.homeSiteCardValid = false;  // reading here: the local position is the newest
+    SavedPosition pos;
+    pos.chapterId = g.rBook.chapters[g.rChapter].id;
+    pos.page = g.rPage;
+    pos.percent = readerChapterPercent();
+    pos.totalPages = (int)g.rPages.size();
+    pos.updatedAt = (long long)time(nullptr);
+    pos.chapterIndex = (int)g.rChapter;
+    pos.chapterCount = (int)g.rBook.chapters.size();
+    pos.bookPercent = readerWorkPercent();
+    pos.chapterTitle = g.rBook.chapters[g.rChapter].title;
+    pos.workTitle = g.rBook.title;
+    pos.author = g.rBook.author;
+    saveReadingRecord(g.rBook.workId, pos);
 }
 
 bool loadReadingPosition(const std::string &workId, SavedPosition &saved) {
@@ -1666,12 +1688,34 @@ bool siteAheadOfLocal(const std::string &workId, const SavedPosition &sitePos,
     return sitePos.percent > local.percent + 5.0;
 }
 
+// Starts the Wi-Fi connection in the background without blocking the UI. Timers poll
+// NetInfo() later; nothing is shown to the user.
+bool wakeNetworkInBackground() {
+    if (g.netWakeStarted) return true;
+    g.netWakeStarted = true;
+    int rc = NetConnectAsync(nullptr);
+    appLog("network: background wake -> NetConnectAsync " + std::to_string(rc));
+    if (rc != NET_OK) {
+        g.netWakeStarted = false;
+        return false;
+    }
+    return true;
+}
+
 // Another device may have moved to another book: ask the site for the "reading" shelf and
 // take the first work whose site position is ahead of this device's. Runs in the
-// background after the home screen is drawn; silently skipped without network.
+// background after the home screen is drawn; the connection is woken asynchronously and
+// the timer retries, so the UI never blocks.
 void syncHomeFromSite() {
     if (!g.ata.hasCookies()) return;
-    if (!ensureNetwork(false)) return;
+    if (!ensureNetwork(false)) {
+        if (g.homeSyncRetries < 3 && wakeNetworkInBackground()) {
+            g.homeSyncRetries++;
+            SetWeakTimer("home_sync", onHomeSyncTimer, 4000);
+        }
+        return;
+    }
+    g.homeSyncRetries = 0;
     g.homeSyncAt = time(nullptr);
 
     std::vector<Work> shelf;
@@ -1690,6 +1734,10 @@ void syncHomeFromSite() {
 
         sitePos.workTitle = shelf[i].title;
         sitePos.author = shelf[i].author;
+        // Remember the site's position locally: the next start shows it on the card even
+        // before (or without) a new sync, and the reader continues from it instead of
+        // from the stale local record.
+        saveReadingRecord(shelf[i].id, sitePos);
         g.homeSiteWork = shelf[i];
         g.homeSiteSaved = sitePos;
         g.homeSiteCardValid = true;
@@ -2462,17 +2510,18 @@ void runUpdateCheck(bool interactive) {
 void onUpdateCheckTimer() {
     ClearTimer(onUpdateCheckTimer);
     if (g.cfg.lastUpdateCheck == todayStamp()) return;
-    iv_netinfo *info = NetInfo();
-    bool wasConnected = info && info->connected;
-    if (!ensureNetwork(false)) return;
-    if (!wasConnected && g.updateRetry == 0) {
-        // We just brought Wi-Fi up silently: give the resolver a moment before the
-        // single attempt (a fresh connection sometimes cannot resolve yet).
-        g.updateRetry = 1;
-        SetWeakTimer("update_check", onUpdateCheckTimer, 3000);
+    if (!ensureNetwork(false)) {
+        // Wi-Fi may be waking up in the background (home sync started it): look again
+        // a little later instead of giving up until tomorrow.
+        if (g.netWakeStarted && g.updateRetry < 4) {
+            g.updateRetry++;
+            SetWeakTimer("update_check", onUpdateCheckTimer, 4000);
+        }
         return;
     }
-    g.updateRetry = 0;
+    if (g.updateRetry > 0) {
+        g.updateRetry = 0;
+    }
     runUpdateCheck(false);
 }
 
