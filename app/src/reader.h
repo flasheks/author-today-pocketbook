@@ -74,6 +74,16 @@ std::vector<TextLine> wrapText(const std::string &text, int maxWidth, int indent
 size_t mapChapter(const std::vector<ReaderChapter> &local, size_t localIndex,
                   const std::vector<ReaderChapter> &site);
 
+// Character-based position inside a chapter (0..100): the share of the chapter text
+// before the given line. It depends only on the text, not on the wrapping, so a
+// position from another device lands on the same text.
+double chapterPercentAtLine(const std::vector<TextLine> &lines, size_t line);
+
+// The page (index into `pages`) that contains the given chapter percent: the last page
+// whose first line starts at or before the target character offset.
+size_t pageFromChapterPercent(const std::vector<TextLine> &lines, const std::vector<size_t> &pages,
+                              double percent);
+
 // Line indexes of page starts for a fixed number of lines per page (>= 1).
 std::vector<size_t> paginate(const std::vector<TextLine> &lines, int linesPerPage);
 

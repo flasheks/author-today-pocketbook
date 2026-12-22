@@ -784,26 +784,20 @@ int readerLinesPerPage() {
 // Rows of the chapter list (same layout as the library list, but a lower row).
 int tocRowsPerPage() { return ui::rowsPerPage(footerTop() - 130 - 176, 110); }
 
-// Where we are inside the current chapter, percent (0..100). The site uses the same
-// unit (chapterProgress in the reader page), so both sides can continue from it.
+// Where we are inside the current chapter, percent (0..100). It is the share of the
+// chapter's *characters* before the first line of the page: the phone lays the text out
+// differently (font, margins, page size), so line/page counts do not match, while the
+// text position does. The site's chapterProgress uses the same unit.
 double readerChapterPercent() {
     if (g.rLines.empty() || g.rPages.empty()) return 0;
-    double lines = (double)g.rLines.size();
-    double at = (double)g.rPages[g.rPage];
-    if (lines <= 0) return 0;
-    double percent = at / lines * 100.0;
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    return percent;
+    size_t page = g.rPage < g.rPages.size() ? g.rPage : g.rPages.size() - 1;
+    return reader::chapterPercentAtLine(g.rLines, g.rPages[page]);
 }
 
+// The page that contains the given chapter percent (the target text is on it).
 size_t readerPageFromPercent(double percent) {
     if (g.rPages.size() <= 1) return 0;
-    if (percent < 0) percent = 0;
-    if (percent > 100) percent = 100;
-    size_t index = (size_t)(percent / 100.0 * (double)g.rPages.size());
-    if (index >= g.rPages.size()) index = g.rPages.size() - 1;
-    return index;
+    return reader::pageFromChapterPercent(g.rLines, g.rPages, percent);
 }
 
 // Saves chapter + page + percent + page count. The page restores exactly when the

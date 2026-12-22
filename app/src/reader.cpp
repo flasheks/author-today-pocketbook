@@ -311,6 +311,52 @@ std::vector<TextLine> wrapText(const std::string &text, int maxWidth, int indent
     return lines;
 }
 
+namespace {
+// Character offsets before every wrapped line.
+std::vector<size_t> lineCharOffsets(const std::vector<TextLine> &lines) {
+    std::vector<size_t> offsets(lines.size() + 1, 0);
+    for (size_t i = 0; i < lines.size(); i++) {
+        offsets[i + 1] = offsets[i] + lines[i].text.size();
+    }
+    return offsets;
+}
+}  // namespace
+
+double chapterPercentAtLine(const std::vector<TextLine> &lines, size_t line) {
+    if (lines.empty()) return 0;
+    std::vector<size_t> offsets = lineCharOffsets(lines);
+    if (line > lines.size()) line = lines.size();
+    size_t total = offsets[lines.size()];
+    if (total == 0) return 0;
+    double percent = (double)offsets[line] / (double)total * 100.0;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    return percent;
+}
+
+size_t pageFromChapterPercent(const std::vector<TextLine> &lines, const std::vector<size_t> &pages,
+                              double percent) {
+    if (pages.empty()) return 0;
+    if (pages.size() <= 1) return 0;
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    std::vector<size_t> offsets = lineCharOffsets(lines);
+    size_t total = offsets[lines.size()];
+    if (total == 0) return 0;
+    size_t target = (size_t)(percent / 100.0 * (double)total + 0.5);
+    size_t best = 0;
+    for (size_t p = 0; p < pages.size(); p++) {
+        size_t start = pages[p];
+        if (start > lines.size()) start = lines.size();
+        if (offsets[start] <= target) {
+            best = p;
+        } else {
+            break;
+        }
+    }
+    return best;
+}
+
 size_t mapChapter(const std::vector<ReaderChapter> &local, size_t localIndex,
                   const std::vector<ReaderChapter> &site) {
     if (site.empty()) return 0;
