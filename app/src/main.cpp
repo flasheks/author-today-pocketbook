@@ -1653,6 +1653,8 @@ bool fetchSitePosition(const std::string &workId, SavedPosition &sitePos) {
     if (site.startChapterId.empty() || site.chapters.empty()) return false;
     size_t index = site.startIndex();
     if (index >= site.chapters.size()) index = site.chapters.size() - 1;
+    // Chapter 1 at 0% means the site has no real reading position for this work.
+    if (index == 0 && site.startProgress <= 1.0) return false;
     double chapterPercent = site.startProgress;
     if (chapterPercent < 0) chapterPercent = 0;
     if (chapterPercent > 100) chapterPercent = 100;
@@ -1724,13 +1726,24 @@ void syncHomeFromSite() {
         appDebug("home sync: shelf fetch failed: " + err);
         return;
     }
+    // The card follows one book: the newest local record (read here, or saved by an
+    // earlier sync). The sync only moves that book's position forward from the site, so
+    // unread works sitting on the site's reading shelf never steal the card. Without any
+    // record (fresh install) the first work of the shelf with a position becomes the card.
+    std::string cardId;
+    SavedPosition cardPos;
+    bool hasCard = lastReadPosition(cardId, cardPos);
+
     int checked = 0;
     for (size_t i = 0; i < shelf.size() && checked < 3; i++) {
+        if (hasCard && shelf[i].id != cardId) continue;
         SavedPosition sitePos;
         if (!fetchSitePosition(shelf[i].id, sitePos)) continue;
         checked++;
-        SavedPosition local;
-        if (!siteAheadOfLocal(shelf[i].id, sitePos, local)) continue;
+        if (hasCard) {
+            SavedPosition local;
+            if (!siteAheadOfLocal(shelf[i].id, sitePos, local)) continue;
+        }
 
         sitePos.workTitle = shelf[i].title;
         sitePos.author = shelf[i].author;
