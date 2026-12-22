@@ -1753,9 +1753,9 @@ void drawHome() {
     // Card: cover + three text lines + the progress bar with bottom padding.
     int cardH = hasLast ? (compact ? 172 : 196) : 0;
     int cardGap = hasLast ? 24 : 0;
-    int total = cardH + cardGap + logoH + 12 + wordH + subH + 34 + buttonsH;
-    int y = BAR_H + (g.height - BAR_H - total) / 2;
-    if (y < BAR_H + 12) y = BAR_H + 12;
+    (void)buttonsH;
+    // Top-aligned: the logo sits just under the status bar, the rest follows.
+    int y = BAR_H + 16;
 
     if (g.logo) {
         fxStretch((g.width - logoW) / 2, y, logoW, logoH, g.logo, 0);
