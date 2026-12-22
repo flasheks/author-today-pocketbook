@@ -445,20 +445,38 @@ bool ensureNetwork(bool interactive) {
         return false;
     }
 
-    // Wi-Fi sleeps after idle. If a network is already configured, reconnect it quietly:
-    // the setup dialog is only for the case when there is really no connection.
+    // Wi-Fi sleeps after idle. If a network is configured, wake it quietly and wait a
+    // little for the connection: the setup dialog is only for the case when there is
+    // really no connection.
     char **known = EnumConnections();
-    if (!g.netWakeTried && known && known[0] && known[0][0]) {
+    int knownCount = 0;
+    if (known) {
+        while (known[knownCount]) knownCount++;
+    }
+    appLog("network: offline (state " + std::to_string((int)GetNetState()) + ", known " +
+           std::to_string(knownCount) + ")");
+    if (!g.netWakeTried && knownCount > 0) {
         g.netWakeTried = true;
-        appLog("network: waking known Wi-Fi");
-        NetConnectSilent(nullptr);
+        showBusy("Wi-Fi", "Подключаемся к сети…");
+        int rc = NetConnectAsync(nullptr);
+        appLog("network: wake -> NetConnectAsync " + std::to_string(rc));
+        if (rc != NET_OK) {
+            // No async connector on this firmware: fall back to the silent connect.
+            NetConnectSilent(nullptr);
+        } else {
+            for (int i = 0; i < 80; i++) {  // up to ~12 s
+                iv_usleep(150000);
+                info = NetInfo();
+                if (info && info->connected) break;
+            }
+        }
         info = NetInfo();
         if (info && info->connected) {
             g.netWakeTried = false;  // the next sleep will be woken again
-            appLog(std::string("network: connected to ") + (info->name[0] ? info->name : "Wi-Fi"));
+            appLog(std::string("network: woken, connected to ") + (info->name[0] ? info->name : "Wi-Fi"));
             return true;
         }
-        appLog("network: known Wi-Fi is not available");
+        appLog("network: wake failed (state " + std::to_string((int)GetNetState()) + ")");
     }
 
     // Offer to set up the network once per run.
