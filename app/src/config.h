@@ -42,4 +42,7 @@ struct Config {
     // Book covers (downloaded JPEGs) and the app logo shipped in our lib dir.
     std::string coversDir() const;
     std::string coverPath(const std::string &workId) const;
+    // Work pages: cycle and annotation, one small text file per work.
+    std::string infoDir() const;
+    std::string infoPath(const std::string &workId) const;
 };

@@ -18,6 +18,14 @@ struct Work {
     bool downloaded() const { return !localPath.empty(); }
 };
 
+// Work page data beyond the library card: the cycle and the annotation.
+struct WorkInfo {
+    std::string series;      // cycle title ("Межевик"), empty when not in a cycle
+    int seriesOrder = 0;     // number inside the cycle (0 when unknown)
+    std::string annotation;  // plain text, paragraphs separated by "\n\n"
+    bool empty() const { return series.empty() && annotation.empty(); }
+};
+
 class AuthorToday {
 public:
     static const char *baseUrl();
@@ -87,6 +95,13 @@ public:
 
     // For the "add by id" flow: fetches the work page and fills title/author.
     bool resolveWorkId(const std::string &id, Work &out, std::string &err);
+
+    // Work page (public): cycle title/number and annotation. Cached on disk.
+    bool fetchWorkInfo(const std::string &workId, WorkInfo &info, std::string &err);
+    bool loadCachedWorkInfo(const std::string &workId, WorkInfo &info) const;
+    static void parseWorkPage(const std::string &html, WorkInfo &info);
+    // "Цикл: Межевик #1" or "" when the work has no cycle.
+    static std::string seriesLine(const WorkInfo &info);
 
     // Reading status in the user's library ("reading", "finished", "None", ...).
     // POST work/updateLibrary with the page's antiforgery token, like the site's AJAX.

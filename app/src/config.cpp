@@ -32,6 +32,7 @@ void Config::init(const std::string &flashDir) {
     // Cached chapters live here; create it up front so a cache write never fails.
     util::makeDirs(chaptersDir());
     util::makeDirs(coversDir());
+    util::makeDirs(infoDir());
 
     if (format != "fb2" && format != "epub") format = "fb2";
     if (readerFontSize < 28 || readerFontSize > 80) readerFontSize = 44;
@@ -53,6 +54,10 @@ std::string Config::statusAskedPath() const { return file("status-asked.tsv"); }
 std::string Config::coversDir() const { return home + "/covers"; }
 std::string Config::coverPath(const std::string &workId) const {
     return coversDir() + "/" + workId + ".jpg";
+}
+std::string Config::infoDir() const { return home + "/info"; }
+std::string Config::infoPath(const std::string &workId) const {
+    return infoDir() + "/" + workId + ".txt";
 }
 std::string Config::chaptersDir() const { return home + "/chapters"; }
 std::string Config::chapterPath(const std::string &workId, const std::string &chapterId) const {

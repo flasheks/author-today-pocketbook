@@ -877,6 +877,128 @@ std::string AuthorToday::netCheck() {
     return buf;
 }
 
+namespace {
+// End of the </div> that closes the div opened before `from` (nested divs counted).
+size_t matchingDivEnd(const std::string &html, size_t from) {
+    size_t depth = 1;
+    size_t i = from;
+    while (i < html.size()) {
+        size_t open = html.find("<div", i);
+        size_t close = html.find("</div>", i);
+        if (close == std::string::npos) return std::string::npos;
+        if (open != std::string::npos && open < close) {
+            depth++;
+            i = open + 4;
+        } else {
+            depth--;
+            if (depth == 0) return close;
+            i = close + 6;
+        }
+    }
+    return std::string::npos;
+}
+}  // namespace
+
+// The real work page has:
+//   <div><span>Цикл: </span><a href="/work/series/52680">Межевик</a><span>&nbsp;#1</span></div>
+//   <div class="card-description" ...><div class="rich-content rich-text-content">…</div>
+void AuthorToday::parseWorkPage(const std::string &html, WorkInfo &info) {
+    info = WorkInfo();
+    size_t cycle = html.find("Цикл:");
+    if (cycle != std::string::npos) {
+        size_t link = html.find("/work/series/", cycle);
+        if (link != std::string::npos && link - cycle < 600) {
+            size_t a = html.rfind("<a", link);
+            if (a != std::string::npos) {
+                std::string title = anchorText(html, a, 200);
+                info.series = util::trim(title);
+            }
+            size_t close = html.find("</a>", link);
+            if (close != std::string::npos) {
+                size_t hash = html.find('#', close);
+                if (hash != std::string::npos && hash - close < 200) {
+                    size_t k = hash + 1;
+                    int n = 0;
+                    while (k < html.size() && html[k] >= '0' && html[k] <= '9') {
+                        n = n * 10 + (html[k] - '0');
+                        k++;
+                    }
+                    info.seriesOrder = n;
+                }
+            }
+        }
+    }
+    size_t desc = html.find("card-description");
+    if (desc != std::string::npos) {
+        size_t rich = html.find("rich-content", desc);
+        if (rich != std::string::npos && rich - desc < 2000) {
+            size_t openEnd = html.find('>', rich);
+            if (openEnd != std::string::npos) {
+                size_t close = matchingDivEnd(html, openEnd + 1);
+                if (close != std::string::npos) {
+                    std::string block = html.substr(openEnd + 1, close - openEnd - 1);
+                    info.annotation = util::trim(reader::htmlToText(block));
+                }
+            }
+        }
+    }
+}
+
+std::string AuthorToday::seriesLine(const WorkInfo &info) {
+    if (info.series.empty()) return "";
+    std::string line = "Цикл: " + info.series;
+    if (info.seriesOrder > 0) line += " #" + std::to_string(info.seriesOrder);
+    return line;
+}
+
+bool AuthorToday::loadCachedWorkInfo(const std::string &workId, WorkInfo &info) const {
+    info = WorkInfo();
+    if (workId.empty()) return false;
+    std::string data;
+    if (!util::readFile(cfg_.infoPath(workId), data)) return false;
+    size_t nl1 = data.find('\n');
+    if (nl1 == std::string::npos) return false;
+    size_t nl2 = data.find('\n', nl1 + 1);
+    if (nl2 == std::string::npos) return false;
+    info.series = data.substr(0, nl1);
+    info.seriesOrder = std::atoi(data.substr(nl1 + 1, nl2 - nl1 - 1).c_str());
+    info.annotation = data.substr(nl2 + 1);
+    while (!info.annotation.empty() && info.annotation[info.annotation.size() - 1] == '\n')
+        info.annotation.erase(info.annotation.size() - 1);
+    return !info.empty();
+}
+
+bool AuthorToday::fetchWorkInfo(const std::string &workId, WorkInfo &info, std::string &err) {
+    if (workId.empty()) {
+        err = "нет id книги";
+        return false;
+    }
+    if (loadCachedWorkInfo(workId, info)) return true;
+    HttpResult page = http_.get(std::string(kBase) + "/work/" + workId, 30);
+    if (!page.ok()) {
+        err = page.error.empty() ? ("HTTP " + std::to_string(page.status)) : page.error;
+        log("info " + workId + ": " + err);
+        return false;
+    }
+    parseWorkPage(page.body, info);
+    if (info.empty()) {
+        err = "на странице нет аннотации";
+        log("info " + workId + ": " + err);
+        return false;
+    }
+    std::string cleanSeries = info.series;
+    for (size_t i = 0; i < cleanSeries.size(); i++) {
+        if (cleanSeries[i] == '\n' || cleanSeries[i] == '\t' || cleanSeries[i] == '\r')
+            cleanSeries[i] = ' ';
+    }
+    util::makeDirs(cfg_.infoDir());
+    util::writeFile(cfg_.infoPath(workId),
+                    cleanSeries + "\n" + std::to_string(info.seriesOrder) + "\n" + info.annotation);
+    log("info " + workId + ": series '" + info.series + "' #" + std::to_string(info.seriesOrder) +
+        ", annotation " + std::to_string(info.annotation.size()) + " chars");
+    return true;
+}
+
 bool AuthorToday::resolveWorkId(const std::string &id, Work &out, std::string &err) {
     HttpResult page = http_.get(std::string(kBase) + "/work/" + id);
     if (!page.ok()) {

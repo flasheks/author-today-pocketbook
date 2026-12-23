@@ -42,7 +42,8 @@ enum Screen {
     SC_READER,
     SC_CHAPTERS,
     SC_READER_MENU,
-    SC_READER_STATUS
+    SC_READER_STATUS,
+    SC_INFO
 };
 
 enum Action {
@@ -92,11 +93,15 @@ enum Action {
     A_LINE_PLUS,
     A_SYSTEM_PANEL,
     A_BAR,
+    A_INFO_CLOSE,
+    A_INFO_PREV,
+    A_INFO_NEXT,
     A_PAGE_NUM_BASE = 300,  // + page index: clickable page numbers of the list
     A_STATUS_BASE = 400,   // + 0..3: reading / finished / saved / disliked
     A_WORK_BASE = 1000,
     A_TOC_BASE = 2000,
-    A_DOWNLOAD_BASE = 3000
+    A_DOWNLOAD_BASE = 3000,
+    A_INFO_BASE = 5000
 };
 
 struct Hit {
@@ -139,6 +144,17 @@ struct AppState {
     double siteChapterPercent = 0;
     ibitmap *logo = nullptr;          // author.today mark for the home screen
     std::map<std::string, ibitmap *> covers;  // decoded book covers by work id
+    // Work info (cycle + annotation): cached per work, shown in the library and on
+    // the annotation screen.
+    std::map<std::string, WorkInfo> infoCache;
+    std::map<std::string, bool> infoFailed;  // failed this run: do not retry in a loop
+    Work infoWork;
+    std::string infoSeries;
+    std::string infoText;
+    std::vector<reader::TextLine> infoLines;
+    std::vector<size_t> infoPages;
+    size_t infoPage = 0;
+    int infoReturnScreen = SC_LIBRARY;
     std::string loginField;
     std::string passField;
     std::string codeField;
@@ -211,6 +227,11 @@ const int BAR_H = 64;
 
 void refresh();
 void syncLibrary();
+void drawInfoScreen();
+void openWorkInfo(size_t index);
+void onInfoFetchTimer();
+void scheduleInfoFetch();
+const WorkInfo &workInfoFor(const std::string &id);
 void captureScreen(const char *tag);
 void ensureCoversForPage();
 ibitmap *coverBitmap(const std::string &id);
@@ -332,6 +353,20 @@ void fxStretch(int x, int y, int w, int h, const ibitmap *bmp, int flags) {
     StretchBitmap(x0, y0, x1 - x0, y1 - y0, bmp, flags);
 }
 
+// Outline circle in layout units (the SDK only draws circles in real pixels).
+void fxCircle(int cx, int cy, int r, int color) {
+    int ccx = px(cx), ccy = px(cy);
+    int rr = px(r);
+    int thickness = px(4);
+    if (thickness < 2) thickness = 2;
+    if (rr <= thickness) rr = thickness + 2;
+    for (int dy = -rr; dy <= rr; dy++) {
+        int w = (int)sqrt((double)(rr * rr - dy * dy));
+        FillArea(ccx - w, ccy + dy, thickness, 1, color);
+        FillArea(ccx + w - thickness + 1, ccy + dy, thickness, 1, color);
+    }
+}
+
 void addHit(int x, int y, int w, int h, int action) {
     Hit hit;
     hit.rect.x = x;
@@ -353,6 +388,14 @@ int hitTest(int x, int y) {
 void text(int x, int y, int w, int h, const std::string &s, ifont *font, int color, int flags) {
     int x0 = px(x), y0 = px(y), x1 = px(x + w), y1 = px(y + h);
     textRaw(x0, y0, x1 - x0, y1 - y0, s, font, color, flags);
+}
+
+// Round "!" button: opens the work's annotation.
+void infoButton(int cx, int cy, int radius, int action) {
+    fxCircle(cx, cy, radius, BLACK);
+    text(cx - radius, cy - radius, 2 * radius, 2 * radius, "!", g.fontText, BLACK,
+         ALIGN_CENTER | VALIGN_MIDDLE);
+    addHit(cx - radius - 8, cy - radius - 8, 2 * radius + 16, 2 * radius + 16, action);
 }
 
 void button(int x, int y, int w, int h, const std::string &label, int action, bool filled,
@@ -519,6 +562,7 @@ void showBusy(const std::string &title, const std::string &subtitle) {
         case SC_READER_MENU: tag = "menu"; break;
         case SC_READER_STATUS: tag = "status"; break;
         case SC_CHAPTERS: tag = "chapters"; break;
+        case SC_INFO: tag = "info"; break;
         case SC_LIBRARY: tag = "library"; break;
         case SC_HOME: tag = "home"; break;
         default: break;
@@ -2071,6 +2115,139 @@ void ensureCoversForPage() {
     }
 }
 
+const WorkInfo &workInfoFor(const std::string &id) {
+    std::map<std::string, WorkInfo>::iterator it = g.infoCache.find(id);
+    if (it != g.infoCache.end()) return it->second;
+    WorkInfo info;
+    g.ata.loadCachedWorkInfo(id, info);
+    return g.infoCache[id] = info;
+}
+
+int infoTextTop() { return 314; }  // title + cycle line + separator
+int infoLineHeight() {
+    if (!g.fontText) return 50;
+    int h = g.fontText->linespacing;
+    return h > 0 ? h : g.fontText->height + 8;
+}
+
+// Fetches work info for the visible page one work at a time (a short timer between
+// requests, so the list stays usable and the cycle lines appear as they arrive).
+void scheduleInfoFetch() {
+    if (g.screen != SC_LIBRARY || g.gridMode) return;
+    SetWeakTimer("info_fetch", onInfoFetchTimer, 350);
+}
+
+void onInfoFetchTimer() {
+    ClearTimer(onInfoFetchTimer);
+    if (g.screen != SC_LIBRARY || g.gridMode) return;
+    if (!ensureNetwork(false)) return;
+    int perPage = libraryPerPage();
+    int first = ui::firstIndex(g.page, perPage);
+    int last = first + perPage;
+    if (last > (int)g.works.size()) last = (int)g.works.size();
+    for (int i = first; i < last; i++) {
+        const Work &w = g.works[i];
+        WorkInfo cached;
+        if (g.ata.loadCachedWorkInfo(w.id, cached)) continue;
+        if (g.infoFailed.find(w.id) != g.infoFailed.end()) continue;
+        std::string err;
+        WorkInfo info;
+        if (g.ata.fetchWorkInfo(w.id, info, err)) {
+            g.infoCache.erase(w.id);
+            appLog("info: #" + w.id + " " + AuthorToday::seriesLine(info));
+            refresh();
+        } else {
+            g.infoFailed[w.id] = true;
+            appDebug("info: #" + w.id + " failed: " + err);
+            SetWeakTimer("info_fetch", onInfoFetchTimer, 350);
+        }
+        return;
+    }
+}
+
+void openWorkInfo(size_t index) {
+    if (index >= g.works.size()) return;
+    const Work work = g.works[index];
+    WorkInfo info;
+    bool cached = g.ata.loadCachedWorkInfo(work.id, info);
+    if (!cached || info.annotation.empty()) {
+        if (!ensureNetwork(true)) return;
+        showBusy("Аннотация", work.title.empty() ? work.id : work.title);
+        std::string err;
+        if (!g.ata.fetchWorkInfo(work.id, info, err)) {
+            refresh();
+            Message(ICON_WARNING, "Аннотация",
+                    ("Не удалось загрузить аннотацию: " + err).c_str(), 6000);
+            return;
+        }
+        g.infoCache.erase(work.id);
+    }
+    g.infoWork = work;
+    g.infoSeries = AuthorToday::seriesLine(info);
+    g.infoText = info.annotation;
+    g.infoPage = 0;
+    g.infoReturnScreen = (g.screen >= SC_HOME && g.screen <= SC_READER_STATUS) ? (int)g.screen
+                                                                                : SC_LIBRARY;
+    g.infoLines.clear();
+    g.infoPages.clear();
+    if (!g.infoText.empty() && g.fontText) {
+        SetFont(g.fontText, BLACK);
+        reader::MeasureFn measure = [](const std::string &s) { return StringWidth(s.c_str()); };
+        g.infoLines = reader::wrapText(g.infoText, g.width - 2 * MARGIN, 0, measure);
+    }
+    int lineH = infoLineHeight();
+    int top = infoTextTop();
+    int fullH = footerTop() - top;
+    int perPage = ui::rowsPerPage(fullH, lineH);
+    int pages = ui::pageCount((int)g.infoLines.size(), perPage);
+    if (pages > 1) {
+        perPage = ui::rowsPerPage(fullH - 130, lineH);
+    }
+    g.infoPages = reader::paginate(g.infoLines, perPage);
+    if (g.infoPages.empty()) g.infoPages.push_back(0);
+    g.screen = SC_INFO;
+    refresh();
+}
+
+void drawInfoScreen() {
+    int pages = (int)g.infoPages.size();
+    if (pages < 1) pages = 1;
+    g.infoPage = (size_t)ui::clampPage((int)g.infoPage, pages);
+    header("Аннотация", pages > 1 ? (std::to_string(g.infoPage + 1) + "/" + std::to_string(pages))
+                                  : "");
+
+    text(MARGIN, 176, g.width - 2 * MARGIN, 70, g.infoWork.title, g.fontText, BLACK,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    text(MARGIN, 246, g.width - 2 * MARGIN, 48, g.infoSeries, g.fontSmall, DGRAY,
+         ALIGN_LEFT | VALIGN_MIDDLE);
+    fxLine(MARGIN, 308, g.width - MARGIN, 308, LGRAY);
+
+    int lineH = infoLineHeight();
+    int top = infoTextTop();
+    if (g.infoLines.empty()) {
+        text(MARGIN, top, g.width - 2 * MARGIN, 120, "Аннотация не указана.", g.fontText, DGRAY,
+             ALIGN_LEFT | VALIGN_TOP);
+    } else {
+        size_t firstLine = g.infoPages[g.infoPage];
+        size_t lastLine = (g.infoPage + 1 < g.infoPages.size()) ? g.infoPages[g.infoPage + 1]
+                                                                 : g.infoLines.size();
+        int lineNo = 0;
+        for (size_t i = firstLine; i < lastLine && i < g.infoLines.size(); i++, lineNo++) {
+            text(MARGIN, top + lineNo * lineH, g.width - 2 * MARGIN, lineH,
+                 g.infoLines[i].text, g.fontText, BLACK, ALIGN_LEFT | VALIGN_TOP);
+        }
+    }
+
+    int fy = footerTop();
+    if (pages > 1) {
+        int navY = fy - 130;
+        int navW = (g.width - 2 * MARGIN - 20) / 2;
+        button(MARGIN, navY, navW, 90, "Назад", A_INFO_PREV, false);
+        button(MARGIN + navW + 20, navY, navW, 90, "Далее", A_INFO_NEXT, false);
+    }
+    button(MARGIN, fy, g.width - 2 * MARGIN, 100, "Закрыть", A_INFO_CLOSE, true);
+}
+
 void drawLibrary() {
     int filterTop = 176;
     int filterH = 90;
@@ -2170,20 +2347,32 @@ void drawLibrary() {
                 fxStretch(coverX + 1, coverY + 1, coverW - 2, coverH - 2, cover, 0);
             }
             int textX = coverX + coverW + 16;
-            int textW = buttonX - 16 - textX;
-            text(textX, y + 12, textW, 70, w.title, g.fontText, BLACK,
-                 ALIGN_LEFT | VALIGN_MIDDLE);
+            const int infoR = 38;
+            int infoCx = buttonX - 24 - infoR;
+            int infoCy = y + rowH / 2;
+            int textW = (infoCx - infoR - 12) - textX;
+            int ty = y + 8;
+            text(textX, ty, textW, 62, w.title, g.fontText, BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
+            ty += 64;
+            const WorkInfo &wInfo = workInfoFor(w.id);
+            std::string cycle = AuthorToday::seriesLine(wInfo);
+            if (!cycle.empty()) {
+                text(textX, ty, textW, 42, cycle, g.fontSmall, BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
+                ty += 44;
+            }
             std::string sub = w.author.empty() ? ("#" + w.id) : (w.author + "  ·  #" + w.id);
-            text(textX, y + 82, textW, 50, sub, g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
+            text(textX, ty, textW, 42, sub, g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
+            ty += 44;
             if (w.downloaded()) {
-                text(textX, y + 138, textW, 40, "есть в памяти ридера", g.fontSmall, DGRAY,
+                text(textX, ty, textW, 36, "есть в памяти ридера", g.fontSmall, DGRAY,
                      ALIGN_LEFT | VALIGN_MIDDLE);
             }
             // Cover and title open the book (with the reader choice when downloaded).
-            addHit(MARGIN, y, buttonX - 16 - MARGIN, rowH, A_WORK_BASE + index);
+            addHit(MARGIN, y, infoCx - infoR - 8 - MARGIN, rowH, A_WORK_BASE + index);
             button(buttonX, y + (rowH - buttonH) / 2, buttonW, buttonH,
                    w.downloaded() ? "Скачано" : "Скачать", A_DOWNLOAD_BASE + index, false,
                    g.fontSmall);
+            infoButton(infoCx, infoCy, infoR, A_INFO_BASE + index);
             fxLine(MARGIN, y + rowH, g.width - MARGIN, y + rowH, LGRAY);
             y += rowH;
         }
@@ -2709,8 +2898,10 @@ void refresh() {
         case SC_CHAPTERS: drawChapterList(); break;
         case SC_READER_MENU: drawReaderMenu(); break;
         case SC_READER_STATUS: drawReaderStatus(); break;
+        case SC_INFO: drawInfoScreen(); break;
     }
     FullUpdate();
+    if (g.screen == SC_LIBRARY && !g.gridMode) scheduleInfoFetch();
 
     const char *tag = "other";
     switch (g.screen) {
@@ -2718,6 +2909,7 @@ void refresh() {
         case SC_READER_MENU: tag = "menu"; break;
         case SC_READER_STATUS: tag = "status"; break;
         case SC_CHAPTERS: tag = "chapters"; break;
+        case SC_INFO: tag = "info"; break;
         case SC_LIBRARY: tag = "library"; break;
         case SC_HOME: tag = "home"; break;
         default: break;
@@ -2774,6 +2966,10 @@ void onTouch(int x, int y) {
         if (action == A_NONE) return;
     }
 
+    if (action >= A_INFO_BASE) {
+        openWorkInfo((size_t)(action - A_INFO_BASE));
+        return;
+    }
     if (action >= A_DOWNLOAD_BASE) {
         size_t index = (size_t)(action - A_DOWNLOAD_BASE);
         if (index >= g.works.size()) return;
@@ -2873,6 +3069,20 @@ void onTouch(int x, int y) {
         case A_MENU_EXIT_APP:
             g.cfg.save();
             CloseApp();
+            break;
+        case A_INFO_CLOSE:
+            g.screen = (g.infoReturnScreen >= SC_HOME && g.infoReturnScreen <= SC_READER_STATUS)
+                           ? (Screen)g.infoReturnScreen
+                           : SC_LIBRARY;
+            refresh();
+            break;
+        case A_INFO_PREV:
+            if (g.infoPage > 0) g.infoPage--;
+            refresh();
+            break;
+        case A_INFO_NEXT:
+            if (g.infoPage + 1 < g.infoPages.size()) g.infoPage++;
+            refresh();
             break;
         case A_READ_TOC:
             g.tocPage = (int)(g.rChapter / (size_t)tocRowsPerPage());
