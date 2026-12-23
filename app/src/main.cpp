@@ -2357,7 +2357,7 @@ void drawLibrary() {
             const WorkInfo &wInfo = workInfoFor(w.id);
             std::string cycle = AuthorToday::seriesLine(wInfo);
             if (!cycle.empty()) {
-                text(textX, ty, textW, 42, cycle, g.fontSmall, BLACK, ALIGN_LEFT | VALIGN_MIDDLE);
+                text(textX, ty, textW, 42, cycle, g.fontSmall, DGRAY, ALIGN_LEFT | VALIGN_MIDDLE);
                 ty += 44;
             }
             std::string sub = w.author.empty() ? ("#" + w.id) : (w.author + "  ·  #" + w.id);
