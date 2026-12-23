@@ -163,6 +163,7 @@ struct AppState {
     bool netSetupDeclined = false;  // Wi-Fi setup offered once per run
     bool netWakeTried = false;  // silent reconnect attempted this offline episode
     int updateRetry = 0;  // automatic update check retries
+    int progressRetries = 0;  // background retries for reporting the reading position
     Work homeSiteWork;
     SavedPosition homeSiteSaved;
     time_t homeSyncAt = 0;
@@ -217,6 +218,9 @@ void onLinkLocalBookTimer();
 void onHomeSyncTimer();
 void onUpdateCheckTimer();
 void checkUpdatesInteractive();
+void onProgressReportTimer();
+void requestProgressRetry();
+bool wakeNetworkInBackground();
 void showBusy(const std::string &title, const std::string &subtitle);
 void openLocalBook(const Work &work);
 void openDownloadedBook(const Work &work);
@@ -800,6 +804,15 @@ size_t readerPageFromPercent(double percent) {
     return reader::pageFromChapterPercent(g.rLines, g.rPages, percent);
 }
 
+// Percent where the current page ends (start of the next page; 100 on the last page).
+// A position from another device inside this range is the same text, not "ahead".
+double readerPageEndPercent() {
+    if (g.rPages.empty()) return 100.0;
+    size_t next = g.rPage + 1;
+    if (next >= g.rPages.size()) return 100.0;
+    return reader::chapterPercentAtLine(g.rLines, g.rPages[next]);
+}
+
 // Saves chapter + page + percent + page count. The page restores exactly when the
 // layout did not change (same font, same orientation - checked by the page count);
 // Book progress: chapters differ in length, so the position inside the book is the
@@ -1050,11 +1063,15 @@ void noteSitePosition(size_t chapter, double percent) {
 // (fetched in the background when the book was opened) so the phone sees the position.
 void reportLocalReadingProgress() {
     if (g.rChapter >= g.rBook.chapters.size()) return;
+    if (!ensureNetwork(false)) {
+        requestProgressRetry();
+        return;
+    }
     if (g.rSiteChapters.empty()) {
         // The background link has not finished (or failed): try once here, so the first
         // page turn of an opened book still synchronises.
         appDebug("progress: local book not linked yet");
-        if (g.ata.hasCookies() && ensureNetwork(false)) onLinkLocalBookTimer();
+        if (g.ata.hasCookies()) onLinkLocalBookTimer();
         if (g.rSiteChapters.empty()) return;
     }
     if (!positionAheadOfSite()) return;
@@ -1063,10 +1080,13 @@ void reportLocalReadingProgress() {
     double workPercent = readerWorkPercentAgainst(g.rSiteChapters, siteIndex);
     if (g.ata.reportReadingProgress(g.rBook, g.rSiteChapters[siteIndex].id, chapterPercent,
                                     workPercent)) {
+        g.progressRetries = 0;
         noteSitePosition(siteIndex, chapterPercent);
         appLog("reader progress (local book) -> site: chapter " + std::to_string(siteIndex + 1) +
                "/" + std::to_string(g.rSiteChapters.size()) + ", book " +
                std::to_string((int)workPercent) + "%");
+    } else {
+        requestProgressRetry();
     }
 }
 
@@ -1077,13 +1097,35 @@ void reportReadingProgress() {
     }
     if (g.rBook.sessionId.empty() || g.rChapter >= g.rBook.chapters.size()) return;
     if (!positionAheadOfSite()) return;
+    if (!ensureNetwork(false)) {
+        requestProgressRetry();
+        return;
+    }
     double chapterPercent = readerChapterPercent();
     double workPercent = readerWorkPercent();
     if (g.ata.reportReadingProgress(g.rBook, g.rBook.chapters[g.rChapter].id, chapterPercent,
                                     workPercent)) {
+        g.progressRetries = 0;
         noteSitePosition(g.rChapter, chapterPercent);
         appDebug("reader: progress reported");
+    } else {
+        requestProgressRetry();
     }
+}
+
+// Wi-Fi sleeps after idle, so a report can fail with no network: wake it in the
+// background and try again a few times (nothing blocks the reader).
+void requestProgressRetry() {
+    if (g.progressRetries >= 5) return;
+    if (!wakeNetworkInBackground()) return;
+    g.progressRetries++;
+    appDebug("progress: wake/retry " + std::to_string(g.progressRetries) + " in 5 s");
+    SetWeakTimer("progress_report", onProgressReportTimer, 5000);
+}
+
+void onProgressReportTimer() {
+    ClearTimer(onProgressReportTimer);
+    reportReadingProgress();
 }
 
 // Page turns report at most once every 30 seconds: the site gets the position while the
@@ -1111,7 +1153,9 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
         g.rPage = 0;
         relayoutReader();
         g.rPage = readerPageFromPercent(chapterPercent);
-        bool sameLayout = pageHintTotal <= 0 || (size_t)pageHintTotal == g.rPages.size();
+        // The exact page is restored only when this device saved it with the same layout
+        // (page count matches). A record saved from the site has no page hint.
+        bool sameLayout = pageHintTotal > 0 && (size_t)pageHintTotal == g.rPages.size();
         if (pageHint >= 0 && sameLayout && (size_t)pageHint < g.rPages.size()) {
             g.rPage = (size_t)pageHint;
         }
@@ -1145,7 +1189,7 @@ bool loadReaderChapter(size_t index, double chapterPercent, int pageHint = -1,
     g.rPage = 0;
     relayoutReader();
     g.rPage = readerPageFromPercent(chapterPercent);
-    bool sameLayout = pageHintTotal <= 0 || (size_t)pageHintTotal == g.rPages.size();
+    bool sameLayout = pageHintTotal > 0 && (size_t)pageHintTotal == g.rPages.size();
     if (pageHint >= 0 && sameLayout && (size_t)pageHint < g.rPages.size()) {
         g.rPage = (size_t)pageHint;
     }
@@ -1229,7 +1273,10 @@ void onLinkLocalBookTimer() {
     ClearTimer(onLinkLocalBookTimer);
     if (!g.rLocal || g.rBook.workId.empty()) return;
     if (!g.ata.hasCookies() || g.rSiteChapters.size() > 0) return;
-    if (!ensureNetwork(false)) return;
+    if (!ensureNetwork(false)) {
+        requestProgressRetry();
+        return;
+    }
     ReaderBook site;
     std::string err;
     if (!g.ata.fetchReaderBook(g.rBook.workId, site, err)) {
@@ -1250,7 +1297,7 @@ void onLinkLocalBookTimer() {
     bool siteAhead = siteHasPosition &&
                      (siteChapter > currentSiteChapterIndex() ||
                       (siteChapter == currentSiteChapterIndex() &&
-                       site.startProgress > readerChapterPercent() + 5.0));
+                       site.startProgress > readerPageEndPercent() + 1.0));
     if (siteAhead) {
         char question[256];
         snprintf(question, sizeof(question),
@@ -1316,15 +1363,37 @@ void openLocalBook(const Work &work) {
     int pageHintTotal = -1;
     SavedPosition saved;
     if (loadReadingPosition(work.id, saved)) {
+        bool found = false;
         for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
             if (g.rBook.chapters[i].id == saved.chapterId) {
                 chapter = i;
-                percent = saved.percent >= 0 ? saved.percent : 0;
-                pageHint = saved.page;
-                pageHintTotal = saved.totalPages;
+                found = true;
                 break;
             }
         }
+        if (!found && !saved.chapterTitle.empty()) {
+            // A record saved from the site (the home sync) carries the site's chapter id:
+            // match the local chapter by its title.
+            for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
+                if (g.rBook.chapters[i].title == saved.chapterTitle) {
+                    chapter = i;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found && saved.chapterCount > 0 && !g.rBook.chapters.empty()) {
+            // Still unknown: map the site's chapter index proportionally.
+            size_t from = saved.chapterIndex < 0 ? 0 : (size_t)saved.chapterIndex;
+            double share = saved.chapterCount > 1
+                               ? (double)from / (double)(saved.chapterCount - 1)
+                               : 0.0;
+            chapter = (size_t)(share * (double)(g.rBook.chapters.size() - 1) + 0.5);
+            if (chapter >= g.rBook.chapters.size()) chapter = g.rBook.chapters.size() - 1;
+        }
+        percent = saved.percent >= 0 ? saved.percent : 0;
+        pageHint = saved.page;
+        pageHintTotal = saved.totalPages;
     }
     if (!loadReaderChapter(chapter, percent, pageHint, pageHintTotal)) return;
     g.screen = SC_READER;
@@ -1367,15 +1436,13 @@ void openReader(const Work &work) {
     g.siteChapterIndex = serverChapter;
     g.siteChapterPercent = serverPercent;
 
-    size_t chapter = serverChapter;
-    double percent = serverPercent;
+    SavedPosition saved;
+    bool localValid = false;
+    size_t localChapter = 0;
+    double localPercent = 0;
     int pageHint = -1;
     int pageHintTotal = -1;
-
-    SavedPosition saved;
     if (loadReadingPosition(work.id, saved)) {
-        bool localValid = false;
-        size_t localChapter = 0;
         for (size_t i = 0; i < g.rBook.chapters.size(); i++) {
             if (g.rBook.chapters[i].id == saved.chapterId) {
                 localChapter = i;
@@ -1384,40 +1451,50 @@ void openReader(const Work &work) {
             }
         }
         if (localValid) {
-            double localPercent = saved.percent >= 0
-                                      ? saved.percent
-                                      : (saved.totalPages > 0
-                                             ? 100.0 * saved.page / saved.totalPages
-                                             : 0.0);
-            chapter = localChapter;
-            percent = localPercent;
+            localPercent = saved.percent >= 0
+                               ? saved.percent
+                               : (saved.totalPages > 0
+                                      ? 100.0 * saved.page / saved.totalPages
+                                      : 0.0);
             pageHint = saved.page;
             pageHintTotal = saved.totalPages;
-
-            // Offer the server position only when it is ahead of what we have here.
-            bool serverAhead =
-                serverHasPosition &&
-                (serverChapter > localChapter ||
-                 (serverChapter == localChapter && serverPercent > localPercent + 5.0));
-            if (serverAhead) {
-                char question[256];
-                snprintf(question, sizeof(question),
-                         "Вы читали на другом устройстве: глава %d, %.0f%%.\n"
-                         "Перейти на это место?",
-                         (int)serverChapter + 1, serverPercent);
-                int choice = DialogSynchro(ICON_QUESTION, "Продолжить чтение", question,
-                                           "Перейти", "Остаться", nullptr);
-                if (choice == 1) {
-                    chapter = serverChapter;
-                    percent = serverPercent;
-                    pageHint = -1;
-                    pageHintTotal = -1;
-                    appLog("reader: jumped to the position from another device");
-                }
-            }
         }
     }
+
+    size_t chapter = localValid ? localChapter : serverChapter;
+    double percent = localValid ? localPercent : serverPercent;
+    if (!localValid) {
+        pageHint = -1;
+        pageHintTotal = -1;
+    }
     if (!loadReaderChapter(chapter, percent, pageHint, pageHintTotal)) return;
+
+    // A position from another device inside the page we have just laid out is the same
+    // text: the layouts differ, so line/page counts cannot be compared directly. Only a
+    // position past the end of this page asks whether to jump.
+    bool serverAhead = false;
+    if (localValid && serverHasPosition) {
+        if (serverChapter > chapter) {
+            serverAhead = true;
+        } else if (serverChapter == chapter) {
+            serverAhead = serverPercent > readerPageEndPercent() + 1.0;
+        }
+    }
+    if (serverAhead) {
+        char question[256];
+        snprintf(question, sizeof(question),
+                 "Вы читали на другом устройстве: глава %d, %.0f%%.\n"
+                 "Перейти на это место?",
+                 (int)serverChapter + 1, serverPercent);
+        int choice = DialogSynchro(ICON_QUESTION, "Продолжить чтение", question, "Перейти",
+                                   "Остаться", nullptr);
+        if (choice == 1) {
+            appLog("reader: jumped to the position from another device");
+            if (!loadReaderChapter(serverChapter, serverPercent)) return;
+            chapter = serverChapter;
+            percent = serverPercent;
+        }
+    }
     g.screen = SC_READER;
     refresh();
 
@@ -1425,7 +1502,7 @@ void openReader(const Work &work) {
     // push it so the phone continues from here.
     if (serverHasPosition && !g.rLocal) {
         bool localAhead = chapter > serverChapter ||
-                          (chapter == serverChapter && percent > serverPercent + 5.0);
+                          (chapter == serverChapter && percent > serverPercent + 1.0);
         if (localAhead) {
             reportReadingProgress();
             appLog("reader: pushed the local position ahead of the site");
@@ -1671,6 +1748,7 @@ bool fetchSitePosition(const std::string &workId, SavedPosition &sitePos) {
     sitePos.chapterCount = (int)site.chapters.size();
     sitePos.percent = chapterPercent;
     sitePos.bookPercent = bookPercent;
+    sitePos.page = -1;  // no page hint: the site does not know our pages
     sitePos.chapterTitle = site.chapters[index].title;
     return true;
 }
@@ -1681,7 +1759,7 @@ bool siteAheadOfLocal(const std::string &workId, const SavedPosition &sitePos,
     if (!loadReadingPosition(workId, local)) return true;  // never read here
     if (sitePos.chapterIndex > local.chapterIndex) return true;
     if (sitePos.chapterIndex < local.chapterIndex) return false;
-    return sitePos.percent > local.percent + 5.0;
+    return sitePos.percent > local.percent + 8.0;
 }
 
 // Starts the Wi-Fi connection in the background without blocking the UI. Timers poll

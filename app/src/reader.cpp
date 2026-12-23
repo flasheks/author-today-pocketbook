@@ -312,11 +312,21 @@ std::vector<TextLine> wrapText(const std::string &text, int maxWidth, int indent
 }
 
 namespace {
+// Number of UTF-8 code points (characters), not bytes: the site counts characters, and
+// spaces (1 byte) vs Cyrillic letters (2 bytes) would otherwise skew the percent.
+size_t utf8Length(const std::string &s) {
+    size_t n = 0;
+    for (size_t i = 0; i < s.size(); i++) {
+        if (((unsigned char)s[i] & 0xC0) != 0x80) n++;  // not a continuation byte
+    }
+    return n;
+}
+
 // Character offsets before every wrapped line.
 std::vector<size_t> lineCharOffsets(const std::vector<TextLine> &lines) {
     std::vector<size_t> offsets(lines.size() + 1, 0);
     for (size_t i = 0; i < lines.size(); i++) {
-        offsets[i + 1] = offsets[i] + lines[i].text.size();
+        offsets[i + 1] = offsets[i] + utf8Length(lines[i].text);
     }
     return offsets;
 }
