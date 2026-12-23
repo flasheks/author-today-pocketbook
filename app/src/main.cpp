@@ -2081,7 +2081,7 @@ ibitmap *coverBitmap(const std::string &id) {
 
 int libraryListTop() { return 290; }
 int libraryColumns() { return g.gridMode ? 3 : 1; }
-int libraryRowHeight() { return g.gridMode ? 366 : 210; }
+int libraryRowHeight() { return g.gridMode ? 384 : 210; }
 int libraryRowsPerPage() {
     int wide = ui::rowsPerPage(footerTop() - libraryListTop(), libraryRowHeight());
     bool needNav = ui::pageCount((int)g.works.size(), wide * libraryColumns()) > 1;
@@ -2133,13 +2133,13 @@ int infoLineHeight() {
 // Fetches work info for the visible page one work at a time (a short timer between
 // requests, so the list stays usable and the cycle lines appear as they arrive).
 void scheduleInfoFetch() {
-    if (g.screen != SC_LIBRARY || g.gridMode) return;
+    if (g.screen != SC_LIBRARY) return;
     SetWeakTimer("info_fetch", onInfoFetchTimer, 350);
 }
 
 void onInfoFetchTimer() {
     ClearTimer(onInfoFetchTimer);
-    if (g.screen != SC_LIBRARY || g.gridMode) return;
+    if (g.screen != SC_LIBRARY) return;
     if (!ensureNetwork(false)) return;
     int perPage = libraryPerPage();
     int first = ui::firstIndex(g.page, perPage);
@@ -2317,15 +2317,23 @@ void drawLibrary() {
             if (cover) {
                 fxStretch(coverX + 1, y + 1, gridCoverW - 2, gridCoverH - 2, cover, 0);
             }
-            addHit(coverX, y, gridCoverW, gridCoverH, A_WORK_BASE + index);
-            text(x, y + gridCoverH + 6, cellW, 76, w.title, g.fontSmall, BLACK,
+            text(x, y + gridCoverH + 4, cellW, 72, w.title, g.fontSmall, BLACK,
                  ALIGN_CENTER | VALIGN_TOP);
-            // The cover and the title open the book; only the download stays a button.
-            addHit(x, y, cellW, gridCoverH + 86, A_WORK_BASE + index);
+            const WorkInfo &wInfo = workInfoFor(w.id);
+            text(x, y + gridCoverH + 76, cellW, 34, AuthorToday::seriesLine(wInfo), g.fontSmall,
+                 DGRAY, ALIGN_CENTER | VALIGN_MIDDLE);
+            // "!" in the top-right corner of the cell, next to the cover. Its hit is added
+            // first so a tap on it opens the annotation rather than the book.
+            const int infoR = 32;
+            infoButton(x + cellW - infoR - 6, y + infoR + 6, infoR, A_INFO_BASE + index);
+            addHit(coverX, y, gridCoverW, gridCoverH, A_WORK_BASE + index);
+            // The cover, the title and the cycle open the book; the buttons stay buttons.
+            addHit(x, y, cellW, gridCoverH + 108, A_WORK_BASE + index);
             const int buttonW = 170;
-            button(x + (cellW - buttonW) / 2, y + gridCoverH + 88, buttonW, 52,
-                   w.downloaded() ? "Скачано" : "Скачать", A_DOWNLOAD_BASE + index, false,
-                   g.fontSmall);
+            int startX = x + (cellW - buttonW) / 2;
+            int btnY = y + gridCoverH + 112;
+            button(startX, btnY, buttonW, 56, w.downloaded() ? "Скачано" : "Скачать",
+                   A_DOWNLOAD_BASE + index, false, g.fontSmall);
         }
     } else {
         int y = listTop;
@@ -2901,7 +2909,7 @@ void refresh() {
         case SC_INFO: drawInfoScreen(); break;
     }
     FullUpdate();
-    if (g.screen == SC_LIBRARY && !g.gridMode) scheduleInfoFetch();
+    if (g.screen == SC_LIBRARY) scheduleInfoFetch();
 
     const char *tag = "other";
     switch (g.screen) {
